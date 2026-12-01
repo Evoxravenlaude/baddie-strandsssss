@@ -58,6 +58,15 @@ create table if not exists public.products (
 -- (price / stock / lengths above are kept in step by the admin:
 --  lowest price, total stock, list of lengths)
 alter table public.products add column if not exists length_options jsonb not null default '[]'::jsonb;
+-- photos: several per product, each optionally tied to one colour, e.g.
+-- [{"url":"https://…/a.jpg","color":"Natural black"},{"url":"…","color":null}]
+-- (the first photo is the cover; image_url is kept in step with it)
+alter table public.products add column if not exists images    jsonb not null default '[]'::jsonb;
+-- shop filters
+alter table public.products add column if not exists hair_kind text;   -- 'human' | 'blend' | null
+alter table public.products add column if not exists density   text;   -- e.g. 180%
+alter table public.products add column if not exists lace      text;   -- e.g. 13x4 HD frontal
+alter table public.products add column if not exists model_no  text;   -- her own product number
 alter table public.products enable row level security;
 drop policy if exists "Anyone sees visible products" on public.products;
 drop policy if exists "Admin manages products"       on public.products;
@@ -261,6 +270,10 @@ drop policy if exists "Anyone reads site content" on public.site_content;
 drop policy if exists "Admin edits site content" on public.site_content;
 create policy "Anyone reads site content" on public.site_content for select using (true);
 create policy "Admin edits site content"  on public.site_content for all using (public.is_admin()) with check (public.is_admin());
+-- shop switches the admin controls (Human hair / Blend hair sections, product numbers)
+insert into public.site_content (key, value)
+values ('settings', '{"show_human": false, "show_blend": false, "show_model_no": false}'::jsonb)
+on conflict (key) do nothing;
 
 
 -- ── NEWSLETTER SUBSCRIBERS ───────────────────────────────────
