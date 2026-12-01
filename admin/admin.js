@@ -93,6 +93,11 @@ const api = {
     const { data, error } = await sb.storage.from('receipts').createSignedUrl(path, 600);   // link works for 10 minutes
     if (error) throw error; return data.signedUrl;
   },
+  async stats(days) {
+    if (DEMO) return sampleStats(days);
+    const { data, error } = await sb.rpc('analytics_summary', { p_days: days });
+    if (error) throw error; return data;
+  },
   async settings() {
     if (DEMO) return D.settings || {};
     const { data, error } = await sb.from('site_content').select('value').eq('key', 'settings').maybeSingle();
@@ -258,17 +263,104 @@ function initShell() {
   $('#export-subs').addEventListener('click', () => download('subscribers.csv', [['Email', 'Joined'], ...S.subs.map(s => [s.email, day(s.created_at)])]));
   initProductForm();
   initSwitches();
+  initVisitors();
   window.addEventListener('hashchange', () => go(location.hash.slice(1)));
 }
 function go(view) {
-  if (!['overview', 'orders', 'products', 'haircare', 'subscribers', 'help'].includes(view)) view = 'overview';
+  if (!['overview', 'visitors', 'orders', 'products', 'haircare', 'subscribers', 'help'].includes(view)) view = 'overview';
   S.view = view;
   $$('.view').forEach(v => v.hidden = v.id !== 'v-' + view);
   $$('#side-nav [data-view]').forEach(b => b.classList.toggle('on', b.dataset.view === view));
   if (location.hash.slice(1) !== view) history.replaceState(null, '', '#' + view);
   window.scrollTo(0, 0);
+  if (view === 'visitors') loadVisitors();
 }
 function renderAll() { renderOverview(); renderOrders(); renderProducts(); renderSubs(); }
+
+/* ═════════ VISITORS ═════════ */
+const PAGE_NAMES = { '/index.html': 'Home', '/shop.html': 'Shop', '/care.html': 'Hair care', '/delivery.html': 'Delivery', '/contact.html': 'Contact', '/privacy.html': 'Privacy & terms' };
+const SOURCE_NAMES = { direct: 'Direct (typed in, WhatsApp, apps)', 'instagram.com': 'Instagram', 'l.instagram.com': 'Instagram', 'facebook.com': 'Facebook', 'm.facebook.com': 'Facebook', 'l.facebook.com': 'Facebook', 'google.com': 'Google', 'tiktok.com': 'TikTok', 't.co': 'X (Twitter)', 'x.com': 'X (Twitter)', 'wa.me': 'WhatsApp', 'web.whatsapp.com': 'WhatsApp' };
+let VS_DAYS = 7, VS_BUSY = false;
+const nf = n => Number(n || 0).toLocaleString('en-NG');
+const pct = (a, b) => (b ? Math.round((a / b) * 1000) / 10 : 0);
+function change(now, before) {
+  if (!before) return now ? '<em class="up">new</em>' : '';
+  const d = Math.round(((now - before) / before) * 100);
+  return d === 0 ? '<em>same as before</em>' : `<em class="${d > 0 ? 'up' : 'down'}">${d > 0 ? '↑' : '↓'} ${Math.abs(d)}% vs previous</em>`;
+}
+const barList = (rows, label, value, fmtV = nf, sub) => {
+  if (!rows.length) return '<p class="empty">Nothing yet.</p>';
+  const max = Math.max(...rows.map(value), 1);
+  return rows.map(r => `<div class="vs-row"><i style="width:${(value(r) / max) * 100}%"></i><span>${esc(label(r))}${sub ? `<small>${sub(r)}</small>` : ''}</span><b>${fmtV(value(r))}</b></div>`).join('');
+};
+async function loadVisitors() {
+  if (VS_BUSY) return; VS_BUSY = true;
+  $('#vs-stats').innerHTML = '<div class="stat"><span>Loading…</span></div>';
+  try { renderVisitors(await api.stats(VS_DAYS)); }
+  catch (e) { $('#vs-stats').innerHTML = `<div class="stat wide"><span>Couldn’t load the stats. If this is new, run the database update (Supabase deploy with “schema” ticked).</span></div>`; console.error(e); }
+  finally { VS_BUSY = false; }
+}
+function renderVisitors(d) {
+  const t = d.totals || {}, pr = d.previous || {};
+  const span = VS_DAYS === 1 ? 'today' : `last ${VS_DAYS} days`;
+  $('#vs-live').textContent = d.live ? `${d.live} on the shop right now` : 'Shop visitors';
+  $('#vs-stats').innerHTML = [
+    [nf(t.visitors), `Visitors, ${span}`, change(t.visitors, pr.visitors)],
+    [nf(t.visits), 'Visits', change(t.visits, pr.visits)],
+    [nf(t.pageviews), 'Pages viewed', `<em>${t.visits ? (t.pageviews / t.visits).toFixed(1) : 0} per visit</em>`],
+    [nf(t.orders), 'Orders placed', `<em>${pct(t.orders, t.visits)}% of visits</em>`],
+  ].map(([n, l, c]) => `<div class="stat"><span>${l}</span><b>${n}</b>${c}</div>`).join('');
+  // chart
+  const days = d.daily || [];
+  $('#vs-chart-panel').hidden = VS_DAYS === 1;
+  if (days.length > 1) {
+    const max = Math.max(...days.map(x => x.visitors), 1), n = days.length, step = Math.max(1, Math.ceil(n / 8));
+    $('#vs-chart').innerHTML = `<div class="vs-bars" style="--n:${n}">${days.map((x, i) => {
+      const dt = new Date(x.day + 'T12:00:00');
+      const lab = dt.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+      return `<div class="vs-bar" title="${lab}: ${x.visitors} visitor${x.visitors === 1 ? '' : 's'}, ${x.views} page views">${x.visitors ? `<b>${x.visitors}</b>` : ''}<i style="height:${(x.visitors / max) * 85}%"></i><span>${i % step === 0 || i === n - 1 ? lab : ''}</span></div>`;
+    }).join('')}</div>`;
+  }
+  // funnel
+  const f = d.funnel || {}, base = f.visited || 0;
+  $('#vs-funnel').innerHTML = [['Visited the shop', f.visited], ['Looked at a product', f.viewed], ['Added to cart', f.added], ['Started checkout', f.checkout], ['Placed an order', f.ordered]]
+    .map(([l, v]) => `<div class="vs-row"><i style="width:${base ? (v / base) * 100 : 0}%"></i><span>${l}</span><b>${nf(v)}<small>${base ? pct(v, base) + '%' : ''}</small></b></div>`).join('')
+    + (t.whatsapp ? `<p class="muted small vs-note">${nf(t.whatsapp)} tap${t.whatsapp === 1 ? '' : 's'} on WhatsApp links too.</p>` : '');
+  // sources / devices
+  const merged = {}; (d.sources || []).forEach(s => { const k = SOURCE_NAMES[s.source] || s.source; merged[k] = (merged[k] || 0) + s.visits; });
+  $('#vs-sources').innerHTML = barList(Object.entries(merged).sort((a, b) => b[1] - a[1]), r => r[0], r => r[1], v => `${nf(v)} visit${v === 1 ? '' : 's'}`);
+  $('#vs-devices').innerHTML = barList(d.devices || [], r => ({ mobile: 'Phone', tablet: 'Tablet', desktop: 'Computer' }[r.device] || 'Other'), r => r.visitors);
+  $('#vs-products').innerHTML = barList(d.products || [], r => r.name, r => r.views, v => `${nf(v)} view${v === 1 ? '' : 's'}`, r => `${nf(r.adds)} added to cart`);
+  $('#vs-pages').innerHTML = barList(d.pages || [], r => PAGE_NAMES[r.page] || r.page, r => r.views, nf, r => `${nf(r.visitors)} visitor${r.visitors === 1 ? '' : 's'}`);
+  $('#vs-searches').innerHTML = barList(d.searches || [], r => `“${r.term}”`, r => r.times, v => `${nf(v)}×`);
+  const fname = l => l.replace(/^section: human$/, 'Human hair section').replace(/^section: blend$/, 'Blend hair section').replace(/^section: (\w+)$/, (m, x) => x[0].toUpperCase() + x.slice(1))
+    .replace(/^(color|length|density|lace): /, (m, g) => ({ color: 'Colour', length: 'Length', density: 'Density', lace: 'Lace' }[g] + ': '));
+  $('#vs-filters').innerHTML = barList(d.filters || [], r => fname(r.label), r => r.times, v => `${nf(v)}×`);
+}
+function initVisitors() {
+  $('#vs-range').addEventListener('click', e => {
+    const b = e.target.closest('[data-d]'); if (!b) return;
+    $$('#vs-range .chip').forEach(c => c.classList.toggle('on', c === b));
+    VS_DAYS = +b.dataset.d; loadVisitors();
+  });
+  $('#vs-notrack').href = (C.shopUrl || '').replace(/\/$/, '') + '/?notrack=1';
+}
+/* sample numbers for sample mode */
+function sampleStats(days) {
+  const r = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
+  const daily = Array.from({ length: days }, (_, i) => { const dt = new Date(); dt.setDate(dt.getDate() - (days - 1 - i)); const v = r(8, 46); return { day: dt.toISOString().slice(0, 10), visitors: v, views: v * r(2, 5) }; });
+  const visitors = daily.reduce((n, x) => n + x.visitors, 0), visits = Math.round(visitors * 1.3);
+  return { days, live: r(0, 4),
+    totals: { visitors, visits, pageviews: daily.reduce((n, x) => n + x.views, 0), product_views: Math.round(visits * 1.6), adds: Math.round(visits * .12), checkouts: Math.round(visits * .06), orders: Math.round(visits * .025), whatsapp: Math.round(visits * .08) },
+    previous: { visitors: Math.round(visitors * .85), visits: Math.round(visits * .9), orders: 2 },
+    daily, funnel: { visited: visits, viewed: Math.round(visits * .62), added: Math.round(visits * .11), checkout: Math.round(visits * .055), ordered: Math.round(visits * .025) },
+    pages: [['/index.html', 1], ['/shop.html', .8], ['/care.html', .2], ['/delivery.html', .15], ['/contact.html', .06]].map(([page, k]) => ({ page, views: Math.round(visits * k), visitors: Math.round(visitors * k * .8) })),
+    products: S.products.slice(0, 6).map((p, i) => ({ product_id: p.id, name: p.name, views: Math.round(visits * (.4 - i * .05)), adds: Math.round(visits * (.05 - i * .006)) })),
+    searches: [['bone straight', 14], ['frontal', 9], ['613', 6], ['closure wig', 4]].map(([term, times]) => ({ term, times })),
+    filters: [['section: human', 11], ['length: 20"', 8], ['color: natural black', 5]].map(([label, times]) => ({ label, times })),
+    sources: [['instagram.com', .48], ['direct', .34], ['google.com', .1], ['tiktok.com', .08]].map(([source, k]) => ({ source, visits: Math.round(visits * k) })),
+    devices: [{ device: 'mobile', visitors: Math.round(visitors * .86) }, { device: 'desktop', visitors: Math.round(visitors * .14) }] };
+}
 
 /* ═════════ SHOP SWITCHES ═════════ */
 function renderSwitches() {
