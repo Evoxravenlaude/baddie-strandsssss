@@ -349,3 +349,107 @@ create index if not exists orders_created_at_idx on public.orders(created_at des
 create index if not exists orders_status_idx     on public.orders(status);
 create index if not exists order_items_order_idx on public.order_items(order_id);
 create index if not exists products_visible_idx  on public.products(visible, sort);
+
+-- ── VISITOR STATS ──────────────────────────────────────────
+-- Anonymous: a random id per browser (no names, emails, IPs or cookies).
+-- The shop records through track(); only the admin can read, via analytics_summary().
+create table if not exists public.analytics_events (
+  id         bigserial primary key,
+  at         timestamptz not null default now(),
+  visitor    text not null,          -- random id kept in the browser
+  session    text not null,          -- one visit (30 min without activity ends it)
+  event      text not null,          -- page_view, product_view, add_to_cart, …
+  page       text,                   -- /shop.html
+  product_id bigint,
+  label      text,                   -- search words, filter, payment method…
+  value      numeric,                -- e.g. order total
+  source     text,                   -- where they came from: instagram.com, google.com, direct
+  device     text                    -- mobile | tablet | desktop
+);
+create index if not exists analytics_events_at_idx on public.analytics_events (at desc);
+create index if not exists analytics_events_event_at_idx on public.analytics_events (event, at desc);
+alter table public.analytics_events enable row level security;
+drop policy if exists "Admin reads stats" on public.analytics_events;
+create policy "Admin reads stats" on public.analytics_events for select using (public.is_admin());
+-- no insert/update/delete policies: the shop can only add rows through track()
+
+create or replace function public.track(p_visitor text, p_session text, p_event text, p_page text default null,
+                                        p_product bigint default null, p_label text default null,
+                                        p_value numeric default null, p_source text default null, p_device text default null)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  if p_event not in ('page_view','product_view','add_to_cart','checkout_start','order_placed','search','filter',
+                     'whatsapp_click','newsletter_signup','receipt_upload','sign_in') then return; end if;
+  if coalesce(p_visitor, '') !~ '^[a-z0-9]{8,40}$' or coalesce(p_session, '') !~ '^[a-z0-9]{8,40}$' then return; end if;
+  -- a browser can't flood the table: at most 300 events an hour
+  if (select count(*) from public.analytics_events where visitor = p_visitor and at > now() - interval '1 hour') >= 300 then return; end if;
+  insert into public.analytics_events (visitor, session, event, page, product_id, label, value, source, device)
+  values (p_visitor, p_session, p_event, left(p_page, 120), p_product, left(lower(trim(p_label)), 80),
+          case when p_value between 0 and 100000000 then p_value end,
+          left(lower(p_source), 60), case when p_device in ('mobile','tablet','desktop') then p_device end);
+end $$;
+revoke all on function public.track(text, text, text, text, bigint, text, numeric, text, text) from public;
+grant execute on function public.track(text, text, text, text, bigint, text, numeric, text, text) to anon, authenticated;
+
+-- Everything the Visitors page needs, in one call. Admin only.
+create or replace function public.analytics_summary(p_days int default 7)
+returns json language plpgsql security definer set search_path = public as $$
+declare since timestamptz; prev timestamptz; d int; result json;
+begin
+  if not public.is_admin() then raise exception 'Not allowed'; end if;
+  d := greatest(1, least(coalesce(p_days, 7), 365));
+  since := date_trunc('day', now() at time zone 'Africa/Lagos') at time zone 'Africa/Lagos' - make_interval(days => d - 1);
+  prev  := since - make_interval(days => d);
+  -- keep about 13 months of stats
+  delete from public.analytics_events where at < now() - interval '400 days';
+  with e as (select * from public.analytics_events where at >= since),
+       p as (select * from public.analytics_events where at >= prev and at < since)
+  select json_build_object(
+    'days', d,
+    'totals', (select json_build_object(
+        'visitors',  count(distinct visitor),
+        'visits',    count(distinct session),
+        'pageviews', count(*) filter (where event = 'page_view'),
+        'product_views', count(*) filter (where event = 'product_view'),
+        'adds',      count(*) filter (where event = 'add_to_cart'),
+        'checkouts', count(distinct session) filter (where event = 'checkout_start'),
+        'orders',    count(*) filter (where event = 'order_placed'),
+        'whatsapp',  count(*) filter (where event = 'whatsapp_click')) from e),
+    'previous', (select json_build_object('visitors', count(distinct visitor), 'visits', count(distinct session),
+        'orders', count(*) filter (where event = 'order_placed')) from p),
+    'daily', (select coalesce(json_agg(x order by x.day), '[]') from (
+        select to_char(g.day, 'YYYY-MM-DD') as day,
+               (select count(distinct visitor) from e where (e.at at time zone 'Africa/Lagos')::date = g.day) as visitors,
+               (select count(*) from e where e.event = 'page_view' and (e.at at time zone 'Africa/Lagos')::date = g.day) as views
+        from generate_series((since at time zone 'Africa/Lagos')::date, (now() at time zone 'Africa/Lagos')::date, interval '1 day') as g(day)) x),
+    'funnel', (select json_build_object(
+        'visited',  count(distinct session),
+        'viewed',   count(distinct session) filter (where event = 'product_view'),
+        'added',    count(distinct session) filter (where event = 'add_to_cart'),
+        'checkout', count(distinct session) filter (where event = 'checkout_start'),
+        'ordered',  count(distinct session) filter (where event = 'order_placed')) from e),
+    'pages', (select coalesce(json_agg(x), '[]') from (
+        select page, count(*) as views, count(distinct visitor) as visitors from e
+         where event = 'page_view' and page is not null group by page order by views desc limit 8) x),
+    'products', (select coalesce(json_agg(x), '[]') from (
+        select e.product_id, coalesce(pr.name, 'Removed product') as name,
+               count(*) filter (where event = 'product_view') as views,
+               count(*) filter (where event = 'add_to_cart') as adds
+          from e left join public.products pr on pr.id = e.product_id
+         where e.product_id is not null and event in ('product_view','add_to_cart')
+         group by e.product_id, pr.name order by views desc, adds desc limit 10) x),
+    'searches', (select coalesce(json_agg(x), '[]') from (
+        select label as term, count(*) as times from e where event = 'search' and label <> '' group by label order by times desc limit 10) x),
+    'filters', (select coalesce(json_agg(x), '[]') from (
+        select label, count(*) as times from e where event = 'filter' and label <> '' group by label order by times desc limit 10) x),
+    'sources', (select coalesce(json_agg(x), '[]') from (
+        select coalesce(nullif(source, ''), 'direct') as source, count(distinct session) as visits from e
+         where event = 'page_view' group by 1 order by visits desc limit 8) x),
+    'devices', (select coalesce(json_agg(x), '[]') from (
+        select coalesce(device, 'unknown') as device, count(distinct visitor) as visitors from e group by 1 order by visitors desc) x),
+    'live', (select count(distinct visitor) from public.analytics_events where at > now() - interval '5 minutes')
+  ) into result;
+  return result;
+end $$;
+revoke all on function public.analytics_summary(int) from public, anon;
+grant execute on function public.analytics_summary(int) to authenticated;
