@@ -302,6 +302,46 @@ create policy "Admin uploads product photos" on storage.objects for insert with 
 create policy "Admin changes product photos" on storage.objects for update using (bucket_id = 'product-images' and public.is_admin());
 create policy "Admin deletes product photos" on storage.objects for delete using (bucket_id = 'product-images' and public.is_admin());
 
+-- ── TRANSFER RECEIPTS (private) ────────────────────────────
+-- Customers upload a screenshot/PDF of their transfer into their own folder
+-- (receipts/<their user id>/…). Only they and the admin can open it.
+alter table public.orders add column if not exists receipt_path text;
+alter table public.orders add column if not exists receipt_at   timestamptz;
+insert into storage.buckets (id, name, public)
+values ('receipts', 'receipts', false)
+on conflict (id) do update set public = false;
+update storage.buckets set file_size_limit = 5242880,
+       allowed_mime_types = array['image/jpeg','image/png','image/webp','application/pdf']
+ where id = 'receipts';
+drop policy if exists "Customers upload own receipts" on storage.objects;
+drop policy if exists "Customers read own receipts"   on storage.objects;
+drop policy if exists "Admin reads receipts"          on storage.objects;
+create policy "Customers upload own receipts" on storage.objects for insert to authenticated
+  with check (bucket_id = 'receipts' and (storage.foldername(name))[1] = auth.uid()::text);
+create policy "Customers read own receipts" on storage.objects for select to authenticated
+  using (bucket_id = 'receipts' and (storage.foldername(name))[1] = auth.uid()::text);
+create policy "Admin reads receipts" on storage.objects for select
+  using (bucket_id = 'receipts' and public.is_admin());
+
+-- Customers can't edit orders directly, so the receipt is attached through this:
+-- only to their own bank-transfer order, only while it's waiting for payment,
+-- and only a file from their own folder.
+create or replace function public.attach_receipt(p_order uuid, p_path text)
+returns boolean language plpgsql security definer set search_path = public as $$
+declare o record;
+begin
+  if auth.uid() is null then raise exception 'Please sign in first.'; end if;
+  select id, user_id, status, payment_method into o from public.orders where id = p_order;
+  if not found or o.user_id is distinct from auth.uid() then raise exception 'We couldn’t find that order on your account.'; end if;
+  if coalesce(o.payment_method, '') not like 'Bank Transfer%' then raise exception 'Receipts are only needed for bank transfers.'; end if;
+  if o.status <> 'Pending' then raise exception 'This order is already confirmed. No receipt needed.'; end if;
+  if p_path is null or split_part(p_path, '/', 1) <> auth.uid()::text then raise exception 'That upload didn’t go through. Please try again.'; end if;
+  update public.orders set receipt_path = p_path, receipt_at = now(), updated_at = now() where id = p_order;
+  return true;
+end $$;
+revoke all on function public.attach_receipt(uuid, text) from public, anon;
+grant execute on function public.attach_receipt(uuid, text) to authenticated;
+
 
 -- ── SPEED ────────────────────────────────────────────────────
 create index if not exists orders_user_id_idx    on public.orders(user_id);
