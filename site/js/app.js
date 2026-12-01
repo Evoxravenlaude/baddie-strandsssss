@@ -1,5 +1,5 @@
 /* ============================================================
-   BADDIE STRANDS — shop logic (shared by every page)
+   BADDIE STRANDS: shop logic (shared by every page)
    Settings: js/config.js   ·   Starter catalogue & copy: js/data.js
    When Supabase is connected, products come from the admin
    dashboard instead of data.js.
@@ -44,6 +44,33 @@ const imgTag = (src, alt, eager) => `<img src="${esc(src)}" alt="${esc(alt)}" ${
 
 /* ── products (Supabase if connected, else data.js) ─────── */
 let PRODUCTS = LIVE ? [] : STORE_DATA.products.map(withOptions);   // live: only what's in the admin
+/* switches the admin controls: Human / Blend hair sections, product numbers */
+let SETTINGS = { show_human: false, show_blend: false, show_model_no: false };
+let settingsReady = null;
+function loadSettings() {
+  if (settingsReady) return settingsReady;
+  settingsReady = (async () => {
+    if (!LIVE) return SETTINGS;
+    try {
+      const r = await fetch(`${CFG.supabaseUrl}/rest/v1/site_content?key=eq.settings&select=value`, { headers: { apikey: CFG.supabaseAnonKey } });
+      if (r.ok) { const [row] = await r.json(); if (row?.value) SETTINGS = { ...SETTINGS, ...row.value }; }
+    } catch {}
+    return SETTINGS;
+  })();
+  return settingsReady;
+}
+const KINDS = { human: 'Human hair', blend: 'Blend hair' };
+/* a Human / Blend section shows only when switched on AND it has products */
+const kindOn = k => !!SETTINGS['show_' + k] && PRODUCTS.some(p => p.hairKind === k);
+const showNo = () => !!SETTINGS.show_model_no;
+/* photos for a colour: ones tagged with it, plus untagged ones */
+function photosFor(p, colorName) {
+  const all = p.images?.length ? p.images : (p.image ? [{ url: p.image, color: null }] : []);
+  const mine = all.filter(x => x.color === colorName);
+  const shared = all.filter(x => !x.color);
+  const list = mine.length ? [...mine, ...shared] : (shared.length ? shared : all);
+  return list.map(x => x.url);
+}
 let productsReady = null;
 function loadProducts() {
   if (productsReady) return productsReady;
@@ -76,8 +103,10 @@ function fromRow(r) {
     lengths: r.lengths?.length ? r.lengths : ['Standard'],
     colors: r.colors?.length ? r.colors : ['#1a1008'], colorNames: r.color_names?.length ? r.color_names : ['Natural Black'],
     description: r.description || '', features: r.features || [],
-    image: r.image_url || '', stock: r.stock ?? 0, hot: r.badge === 'hot', new: r.badge === 'new',
+    image: (Array.isArray(r.images) && r.images[0]?.url) || r.image_url || '', stock: r.stock ?? 0, hot: r.badge === 'hot', new: r.badge === 'new',
     options: Array.isArray(r.length_options) ? r.length_options : [],
+    images: (Array.isArray(r.images) ? r.images : []).filter(x => x && x.url),
+    hairKind: r.hair_kind || null, density: r.density || '', lace: r.lace || '', modelNo: r.model_no || '',
   });
 }
 /* Every product gets `options`: one per length, each with its own price,
@@ -145,7 +174,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
 function showDemoBar() {
   try { if (sessionStorage.getItem('bs_demo_x')) return; } catch {}
-  document.body.insertAdjacentHTML('beforeend', '<div class="demo-bar" id="demo-bar"><span>Demo mode — orders stay in this browser until the shop is connected to its database.</span><button aria-label="Dismiss">×</button></div>');
+  document.body.insertAdjacentHTML('beforeend', '<div class="demo-bar" id="demo-bar"><span>Demo mode: orders stay in this browser until the shop is connected to its database.</span><button aria-label="Dismiss">×</button></div>');
   $('#demo-bar button').addEventListener('click', () => { $('#demo-bar').remove(); try { sessionStorage.setItem('bs_demo_x', '1'); } catch {} });
 }
 
@@ -171,14 +200,15 @@ function injectOverlays() {
 
 <div class="modal product-modal" id="product-modal" role="dialog" aria-modal="true" aria-labelledby="pm-name">
   <button class="round modal-x" data-close aria-label="Close">×</button>
-  <div class="pm-img" id="pm-img"></div>
+  <div class="pm-gallery"><div class="pm-img" id="pm-img"></div><div class="pm-thumbs" id="pm-thumbs" aria-label="More photos"></div></div>
   <div class="pm-info">
     <div>
       <span class="eyebrow" id="pm-type"></span>
       <h3 id="pm-name"></h3>
+      <p class="pm-specs" id="pm-specs"></p>
     </div>
     <div class="pm-price" id="pm-price"></div>
-    <div class="pm-opt"><span class="eyebrow">Colour — <b id="pm-color-name"></b></span><div class="swatches" id="pm-colors"></div></div>
+    <div class="pm-opt"><span class="eyebrow">Colour: <b id="pm-color-name"></b></span><div class="swatches" id="pm-colors"></div></div>
     <div class="pm-opt"><span class="eyebrow">Length</span><div class="chips small" id="pm-lengths"></div><span class="pm-left" id="pm-left" aria-live="polite"></span></div>
     <div class="pm-buy">
       <div class="qty"><button id="pm-minus" aria-label="One less">−</button><span id="pm-qty" aria-live="polite">1</span><button id="pm-plus" aria-label="One more">+</button></div>
@@ -239,7 +269,7 @@ function injectOverlays() {
       <label>State<select id="del-state"><option value="">Select state</option></select></label>
       <label class="span2">Notes (optional)<input id="del-notes" placeholder="Landmark, gate code…"></label>
     </div>
-    <div class="row line"><span>Delivery</span><b id="del-fee">— choose state</b></div>
+    <div class="row line"><span>Delivery</span><b id="del-fee">Choose your state</b></div>
     <p class="muted small del-note">The delivery fee depends on your exact address. We’ll confirm it on WhatsApp or email, and you pay the rider when your order arrives.</p>
     <p class="note">We deliver within Nigeria only.</p>
   </div>
@@ -249,13 +279,14 @@ function injectOverlays() {
       <button class="pay-opt selected" data-pay="card"><b>Card</b><span>Pay securely with Paystack</span></button>
       <button class="pay-opt" data-pay="transfer"><b>Bank transfer</b><span>Access Bank · <em id="acct-num"></em></span></button>
     </div>
-    <button class="copy-btn" id="acct-copy" hidden>Copy account number</button>
+    <div class="bank-box" id="bank-box" hidden></div>
     <p class="status" id="pay-status" role="status"></p>
   </div>
   <div class="co-step" id="co-step-4" hidden>
     <div class="done-mark">✓</div>
     <p class="eyebrow">Order <span id="co-order-id"></span></p>
     <p id="co-success"></p>
+    <div class="bank-box" id="bank-done" hidden></div>
     <button class="btn pink" data-close>Keep shopping</button>
   </div>
   <div class="co-foot" id="co-foot">
@@ -304,7 +335,7 @@ const reveal = els => els.forEach(el => revealIO ? (el.classList.add('rv'), reve
 function cardHTML(p) {
   return `<a class="card" href="shop.html#p-${esc(p.id)}" data-open="${esc(p.id)}">
     <div class="card-img">${imgTag(p.image, p.type)}</div>
-    <div class="card-meta">${esc(p.name)}</div>
+    <div class="card-meta">${esc(p.name)}${showNo() && p.modelNo ? `<small class="card-no">No. ${esc(p.modelNo)}</small>` : ''}</div>
     <div class="card-price">${p.stock <= 0 ? 'Sold out' : priceText(p)}${p.oldPrice && !p.varies && p.stock > 0 ? `<s>${fmt(p.oldPrice)}</s>` : ''}</div>
   </a>`;
 }
@@ -318,10 +349,19 @@ const emptyHTML = `<p class="empty-note">New pieces are on the way. They land on
 /* ═════════ HOME ═════════ */
 async function pageHome() {
   initLit();
-  await loadProducts();
+  await Promise.all([loadProducts(), loadSettings()]);
   const picks = PRODUCTS.slice(0, 4);
   $('#home-grid').innerHTML = picks.length ? picks.map(cardHTML).join('') : emptyHTML;
   reveal($$('#home-grid .card'));
+  const box = $('#home-kinds');
+  if (box) {
+    box.innerHTML = Object.keys(KINDS).filter(kindOn).map(k => `
+      <section class="wrap block kind-block">
+        <div class="block-head"><h2 class="display small">${KINDS[k]}</h2><a href="shop.html#${k}" class="arrow-link">Shop ${KINDS[k].toLowerCase()} <i>→</i></a></div>
+        <div class="grid">${PRODUCTS.filter(p => p.hairKind === k).slice(0, 4).map(cardHTML).join('')}</div>
+      </section>`).join('');
+    reveal($$('#home-kinds .card'));
+  }
 }
 
 function initLit() {
@@ -346,7 +386,7 @@ function initLit() {
 
 /* ═════════ SHOP ═════════ */
 async function pageShop() {
-  await loadProducts();
+  await Promise.all([loadProducts(), loadSettings()]);
   if (!PRODUCTS.length) {
     $('#stage').hidden = true;
     $('#grid').innerHTML = emptyHTML;
@@ -354,23 +394,73 @@ async function pageShop() {
   }
   initSlider(PRODUCTS.slice(0, 8));
 
-  const cats = [['all', 'All'], ['wigs', 'Wigs'], ['bundles', 'Bundles'], ['extensions', 'Extensions']]
-    .filter(([k]) => k === 'all' || PRODUCTS.some(p => p.category === k));
-  let filter = 'all', shown = CARD_PAGE;
+  // top row: type of product, plus Human / Blend hair when switched on
+  const inSection = (p, k) => k === 'all' ? true : KINDS[k] ? p.hairKind === k : p.category === k;
+  const cats = [['all', 'All'], ['wigs', 'Wigs'], ['bundles', 'Bundles'], ['extensions', 'Extensions'], ...Object.entries(KINDS)]
+    .filter(([k]) => k === 'all' || (KINDS[k] ? kindOn(k) : PRODUCTS.some(p => p.category === k)));
+  const start = location.hash.slice(1);
+  let section = cats.some(([k]) => k === start) ? start : 'all', shown = CARD_PAGE;
+  const F = { color: '', length: '', density: '', lace: '', no: '' };   // finer filters
   const chips = $('#chips');
-  chips.innerHTML = cats.map(([k, l]) => `<button class="chip${k === 'all' ? ' active' : ''}" data-f="${k}" aria-pressed="${k === 'all'}">${l}<b>${k === 'all' ? PRODUCTS.length : PRODUCTS.filter(p => p.category === k).length}</b></button>`).join('');
+  chips.innerHTML = cats.map(([k, l]) => `<button class="chip${k === section ? ' active' : ''}" data-f="${k}" aria-pressed="${k === section}">${l}<b>${PRODUCTS.filter(p => inSection(p, k)).length}</b></button>`).join('')
+    + `<button class="chip filter-btn" id="filter-btn" aria-expanded="false" aria-controls="filters">Filter<b id="filter-n" hidden></b></button>`;
+
+  // finer filters, built from what's actually in the shop
+  const uniq = arr => [...new Set(arr.filter(Boolean))];
+  const lenNum = l => parseFloat(String(l).replace(/[^\d.]/g, '')) || 999;
+  const colours = [];
+  PRODUCTS.forEach(p => p.colorNames.forEach((n, i) => { if (n && !colours.some(c => c.name.toLowerCase() === n.toLowerCase())) colours.push({ name: n, hex: p.colors[i] || '#1a1008' }); }));
+  const groups = [
+    ['color', 'Colour', colours.map(c => c.name)],
+    ['length', 'Length', uniq(PRODUCTS.flatMap(p => p.lengths)).sort((a, b) => lenNum(a) - lenNum(b))],
+    ['density', 'Density', uniq(PRODUCTS.map(p => p.density)).sort((a, b) => lenNum(a) - lenNum(b))],
+    ['lace', 'Lace', uniq(PRODUCTS.map(p => p.lace)).sort()],
+  ].filter(([, , vals]) => vals.length > 1);
+  const panel = $('#filters');
+  panel.innerHTML = groups.map(([k, label, vals]) => `
+    <div class="f-group"><span class="eyebrow">${label}</span><div class="chips small" data-g="${k}">${vals.map(v => k === 'color'
+      ? `<button class="chip swatch-chip" data-v="${esc(v)}" aria-pressed="false"><i style="background:${esc(colours.find(c => c.name === v).hex)}"></i>${esc(v)}</button>`
+      : `<button class="chip" data-v="${esc(v)}" aria-pressed="false">${esc(v)}</button>`).join('')}</div></div>`).join('')
+    + (showNo() && PRODUCTS.some(p => p.modelNo) ? `<div class="f-group"><label class="eyebrow" for="f-no">Product number</label><input id="f-no" class="f-input" placeholder="e.g. BS-014" autocomplete="off"></div>` : '')
+    + `<div class="f-foot"><button class="link" id="f-clear">Clear filters</button></div>`;
+  if (!groups.length && !$('#f-no')) $('#filter-btn').hidden = true;
+
+  const passes = p =>
+    inSection(p, section)
+    && (!F.color || p.colorNames.some(n => n.toLowerCase() === F.color.toLowerCase()))
+    && (!F.length || p.lengths.includes(F.length))
+    && (!F.density || p.density === F.density)
+    && (!F.lace || p.lace === F.lace)
+    && (!F.no || p.modelNo.toLowerCase().includes(F.no.toLowerCase()));
   const render = () => {
-    const list = filter === 'all' ? PRODUCTS : PRODUCTS.filter(p => p.category === filter);
-    $('#grid').innerHTML = list.slice(0, shown).map(cardHTML).join('');
-    $('#grid-count').textContent = `${Math.min(shown, list.length)} of ${list.length}`;
+    const list = PRODUCTS.filter(passes);
+    $('#grid').innerHTML = list.length ? list.slice(0, shown).map(cardHTML).join('') : '<p class="empty-note">Nothing matches those filters. <button class="link" data-clear>Clear filters</button></p>';
+    $('#grid-count').textContent = list.length ? `${Math.min(shown, list.length)} of ${list.length}` : '';
     $('#show-more').hidden = shown >= list.length;
+    const n = Object.values(F).filter(Boolean).length;
+    $('#filter-n').hidden = !n; $('#filter-n').textContent = n;
     reveal($$('#grid .card'));
   };
+  const clearAll = () => { Object.keys(F).forEach(k => F[k] = ''); $$('[data-v]', panel).forEach(b => { b.classList.remove('active'); b.setAttribute('aria-pressed', false); }); if ($('#f-no')) $('#f-no').value = ''; shown = CARD_PAGE; render(); };
   chips.addEventListener('click', e => {
     const b = e.target.closest('.chip'); if (!b) return;
-    $$('.chip', chips).forEach(c => { c.classList.toggle('active', c === b); c.setAttribute('aria-pressed', c === b); });
-    filter = b.dataset.f; shown = CARD_PAGE; render();
+    if (b.id === 'filter-btn') {
+      const open = panel.hidden; panel.hidden = !open; b.setAttribute('aria-expanded', open); b.classList.toggle('active', open); return;
+    }
+    $$('.chip[data-f]', chips).forEach(c => { c.classList.toggle('active', c === b); c.setAttribute('aria-pressed', c === b); });
+    section = b.dataset.f; shown = CARD_PAGE; render();
+    history.replaceState(null, '', section === 'all' ? location.pathname : '#' + section);
   });
+  panel.addEventListener('click', e => {
+    if (e.target.closest('#f-clear')) return clearAll();
+    const b = e.target.closest('[data-v]'); if (!b) return;
+    const g = b.closest('[data-g]').dataset.g, v = b.dataset.v, on = F[g] !== v;
+    F[g] = on ? v : '';
+    $$('[data-v]', b.parentNode).forEach(c => { const a = on && c === b; c.classList.toggle('active', a); c.setAttribute('aria-pressed', a); });
+    shown = CARD_PAGE; render();
+  });
+  panel.addEventListener('input', e => { if (e.target.id === 'f-no') { F.no = e.target.value.trim(); shown = CARD_PAGE; render(); } });
+  $('#grid').addEventListener('click', e => { if (e.target.closest('[data-clear]')) { e.preventDefault(); clearAll(); } });
   $('#show-more').addEventListener('click', () => { shown += CARD_PAGE; render(); });
   render();
 
@@ -394,7 +484,7 @@ function initSlider(list) {
     $('#stage-ghost').textContent = typeWord(p);
     $('#stage-type').textContent = p.type;
     $('#stage-name').textContent = p.name;
-    $('#stage-price').textContent = p.stock <= 0 ? 'Sold out' : p.oldPrice && !p.varies ? `${fmt(p.price)} — was ${fmt(p.oldPrice)}` : priceText(p);
+    $('#stage-price').textContent = p.stock <= 0 ? 'Sold out' : p.oldPrice && !p.varies ? `${fmt(p.price)}, was ${fmt(p.oldPrice)}` : priceText(p);
     $('#stage-counter').textContent = `${String(i + 1).padStart(2, '0')} / ${String(list.length).padStart(2, '0')}`;
   };
   const nearest = () => {
@@ -546,9 +636,10 @@ async function openProduct(id) {
   const p = byId(id); if (!p) return;
   const first = p.options.find(o => roomFor(p, o.length) > 0) || p.options[0];
   Object.assign(PM, { p, qty: 1, length: first.length, color: 0 });
-  $('#pm-img').innerHTML = imgTag(p.image, p.type, true);
   $('#pm-type').textContent = p.type;
   $('#pm-name').textContent = p.name;
+  $('#pm-specs').textContent = [p.hairKind && KINDS[p.hairKind], p.density && `${p.density} density`, p.lace, showNo() && p.modelNo && `No. ${p.modelNo}`].filter(Boolean).join(' · ');
+  pmGallery();
 
   $('#pm-colors').innerHTML = p.colors.map((c, i) => `<button class="swatch${i ? '' : ' active'}" style="background:${esc(c)}" data-c="${i}" aria-label="${esc(p.colorNames[i] || 'Colour ' + (i + 1))}" aria-pressed="${!i}"></button>`).join('');
   $('#pm-color-name').textContent = p.colorNames[0] || '';
@@ -563,6 +654,13 @@ async function openProduct(id) {
   openLayer('#product-modal');
 }
 
+/* photos for the chosen colour: big one plus thumbnails */
+function pmGallery(at = 0) {
+  const p = PM.p, urls = photosFor(p, p.colorNames[PM.color]);
+  PM.photo = Math.min(at, Math.max(0, urls.length - 1));
+  $('#pm-img').innerHTML = imgTag(urls[PM.photo] || p.image, p.type, true);
+  $('#pm-thumbs').innerHTML = urls.length > 1 ? urls.map((u, i) => `<button class="pm-thumb${i === PM.photo ? ' on' : ''}" data-ph="${i}" aria-label="Photo ${i + 1} of ${urls.length}"><img src="${esc(u)}" alt="" loading="lazy"></button>`).join('') : '';
+}
 /* price, stock note, quantity and button for the chosen length */
 function pmRefresh() {
   const p = PM.p, o = optionFor(p, PM.length), room = roomFor(p, PM.length);
@@ -588,7 +686,7 @@ function addToCart(p, qty, length, color) {
   const key = `${p.id}-${length}-${color}`;
   const ex = STATE.cart.find(i => i.key === key);
   if (ex) { ex.qty += qty; ex.price = price; }
-  else STATE.cart.push({ key, id: p.id, name: p.name, price, qty, length, color: p.colorNames[color] || '', image: p.image });
+  else STATE.cart.push({ key, id: p.id, name: p.name, price, qty, length, color: p.colorNames[color] || '', image: photosFor(p, p.colorNames[color])[0] || p.image });
   saveCart();
   toast('Added to cart', `${p.name} · ${length}`);
   $$('[data-cart-count]').forEach(c => { c.classList.add('bump'); setTimeout(() => c.classList.remove('bump'), 300); });
@@ -642,7 +740,7 @@ function updateCartUI() {
     </div>`).join('')
     : `<div class="drawer-empty"><b>Your cart is empty</b>Your crown is waiting.<br><br><a class="btn oval" href="shop.html">Go to shop</a></div>`;
   $('#checkout-btn').disabled = !STATE.cart.length;
-  const lines = STATE.cart.map(i => `• ${i.name} (${i.length}${i.color ? ', ' + i.color : ''}) × ${i.qty} — ${fmt(i.price * i.qty)}`).join('\n');
+  const lines = STATE.cart.map(i => `• ${i.name} (${i.length}${i.color ? ', ' + i.color : ''}) × ${i.qty}: ${fmt(i.price * i.qty)}`).join('\n');
   $('#wa-order').href = `https://wa.me/${CFG.whatsappNum}?text=${encodeURIComponent(`Hi Baddie Strands! I'd like to order:\n${lines}\n\nSubtotal: ${fmt(subtotal())}`)}`;
   $('#wa-order').hidden = !STATE.cart.length;
 }
@@ -696,7 +794,9 @@ function initOverlays() {
     PM.color = +b.dataset.c;
     $$('.swatch', $('#pm-colors')).forEach(s => { s.classList.toggle('active', s === b); s.setAttribute('aria-pressed', s === b); });
     $('#pm-color-name').textContent = PM.p.colorNames[PM.color] || '';
+    pmGallery();
   });
+  $('#pm-thumbs').addEventListener('click', e => { const t = e.target.closest('[data-ph]'); if (t) pmGallery(+t.dataset.ph); });
   $('#pm-lengths').addEventListener('click', e => {
     const b = e.target.closest('[data-l]'); if (!b) return;
     if (b.disabled) return;
@@ -710,13 +810,13 @@ function initOverlays() {
   input.addEventListener('input', () => {
     const q = input.value.trim().toLowerCase();
     if (!q) { out.innerHTML = ''; return; }
-    const hits = PRODUCTS.filter(p => [p.name, p.type, p.category, p.description, ...(p.features || [])].join(' ').toLowerCase().includes(q)).slice(0, 8);
+    const hits = PRODUCTS.filter(p => [p.name, p.type, p.category, p.description, ...(p.features || []), ...p.colorNames, p.density, p.lace, p.hairKind && KINDS[p.hairKind], showNo() ? p.modelNo : ''].join(' ').toLowerCase().includes(q)).slice(0, 8);
     out.innerHTML = hits.length
       ? hits.map(p => `<button class="sr" data-open="${esc(p.id)}">${esc(p.name)}<span>${esc(p.type)} · ${p.stock <= 0 ? 'Sold out' : priceText(p)}</span></button>`).join('')
       : `<p class="muted" style="padding:16px 0">Nothing for “${esc(input.value)}”. Try “wig”, “bundle” or “lace”.</p>`;
   });
 }
-function openSearch() { loadProducts(); openLayer('#search'); }
+function openSearch() { loadProducts(); loadSettings(); openLayer('#search'); }
 
 /* ═════════ ACCOUNT (Supabase email code) ═════════ */
 function initAuth() {
@@ -765,7 +865,7 @@ async function loadProfile() { try { const { data } = await (await sb()).from('p
 function renderAccount() {
   const el = $('#account-label'); if (!el) return;
   const first = AUTH.user?.profile?.full_name?.split(' ')[0];
-  el.textContent = !LIVE ? 'Account (demo)' : AUTH.user ? `Hi ${first || 'queen'} — sign out` : 'Sign in';
+  el.textContent = !LIVE ? 'Account (demo)' : AUTH.user ? `Hi ${first || 'queen'} · Sign out` : 'Sign in';
 }
 function openAuth() { AUTH.isRegister = false; authHeads(); authStep('email'); status('#auth-status', ''); openLayer('#auth-modal'); }
 function authHeads() {
@@ -817,7 +917,7 @@ function initCheckout() {
   $('#del-state').insertAdjacentHTML('beforeend', stateOptions());
   $('#del-state').addEventListener('change', e => {
     const s = e.target.value;
-    $('#del-fee').textContent = s ? `Pay rider on arrival · ${DELIVERY_TIMES[DELIVERY_FEES[s]] || '2–4 days'}` : '— choose state';
+    $('#del-fee').textContent = s ? `Pay rider on arrival · ${DELIVERY_TIMES[DELIVERY_FEES[s]] || '2–4 days'}` : 'Choose your state';
   });
   $('#checkout-btn').addEventListener('click', async () => {
     if (!STATE.cart.length) return;
@@ -829,18 +929,42 @@ function initCheckout() {
   $$('.pay-opt').forEach(b => b.addEventListener('click', () => {
     CO.pay = b.dataset.pay;
     $$('.pay-opt').forEach(x => x.classList.toggle('selected', x === b));
-    $('#acct-copy').hidden = CO.pay !== 'transfer' || !acctReady();
+    showBankBox();
     $('#co-next').textContent = CO.pay === 'card' ? 'Pay now' : 'Place order';
     status('#pay-status', '');
   }));
-  $('#acct-copy').addEventListener('click', () => {
-    navigator.clipboard?.writeText(CFG.accessBankAcct).then(() => toast('Copied', 'Account number copied.')).catch(() => toast('Account number', CFG.accessBankAcct));
+  // copy buttons in the bank details
+  document.addEventListener('click', e => {
+    const b = e.target.closest('[data-copy]'); if (!b) return;
+    const v = b.dataset.copy, label = b.dataset.label || 'Copied';
+    const done = () => { b.classList.add('ok'); b.textContent = 'Copied'; setTimeout(() => { b.classList.remove('ok'); b.textContent = 'Copy'; }, 1600); };
+    navigator.clipboard?.writeText(v).then(done).catch(() => toast(label, v)) ?? toast(label, v);
   });
+}
+/* her bank details, with copy buttons, for paying by transfer */
+function bankBoxHTML(amount, ref) {
+  if (!acctReady()) return `<p class="small">We’ll send our bank details by email or WhatsApp${ref ? `. Please quote order <b>#${esc(ref)}</b> with your payment` : ''}.</p>`;
+  const amt = String(Math.round(amount));
+  const row = (k, v, copy, label) => `<div class="bk-row"><span>${k}</span><b>${esc(v)}</b>${copy ? `<button type="button" class="bk-copy" data-copy="${esc(copy)}" data-label="${esc(label)}">Copy</button>` : '<i></i>'}</div>`;
+  return `<p class="eyebrow">Transfer to</p>
+    ${row('Bank', 'Access Bank', '', '')}
+    ${row('Account number', CFG.accessBankAcct, CFG.accessBankAcct, 'Account number')}
+    ${row('Account name', CFG.accessBankName, CFG.accessBankName, 'Account name')}
+    ${row('Amount', fmt(amount), amt, 'Amount')}
+    ${ref ? row('Reference', '#' + ref, ref, 'Reference') : ''}
+    <p class="bk-note">${ref
+      ? `Use <b>#${esc(ref)}</b> as the transfer note, then send your receipt on <a data-wa href="https://wa.me/${esc(CFG.whatsappNum)}" target="_blank" rel="noopener">WhatsApp</a>. We confirm within 24 hours.`
+      : 'Tap <b>Place order</b> first. You’ll get an order number to use as the transfer note.'}</p>`;
+}
+function showBankBox() {
+  const box = $('#bank-box');
+  box.hidden = CO.pay !== 'transfer';
+  if (!box.hidden) box.innerHTML = bankBoxHTML(total());
 }
 function openCheckout() {
   CO.step = 1; CO.delivery = {}; CO.pay = 'card'; CO.order = null;
   $$('.pay-opt').forEach(x => x.classList.toggle('selected', x.dataset.pay === 'card'));
-  $('#acct-copy').hidden = true;
+  $('#bank-box').hidden = true; $('#bank-done').hidden = true;
   coStep(1);
   openLayer('#checkout-modal');
   if (AUTH.user) {
@@ -850,7 +974,7 @@ function openCheckout() {
 }
 function summary(withFee) {
   const rows = STATE.cart.map(i => `<div class="r"><span>${esc(i.name)} (${esc(i.length)}) × ${i.qty}</span><span>${fmt(i.price * i.qty)}</span></div>`).join('');
-  const f = withFee && CO.delivery.state ? `<div class="r"><span>Delivery — ${esc(CO.delivery.state)}</span><span>Pay rider on arrival</span></div>` : '';
+  const f = withFee && CO.delivery.state ? `<div class="r"><span>Delivery to ${esc(CO.delivery.state)}</span><span>Pay rider on arrival</span></div>` : '';
   return `<div class="sum">${rows}${f}<div class="r t"><span>${withFee ? 'To pay now' : 'Total'}</span><span>${fmt(subtotal())}</span></div></div>`;
 }
 function coStep(n) {
@@ -867,6 +991,7 @@ function coStep(n) {
   if (n === 3) {
     $('#co-pay-summary').innerHTML = summary(true);
     $('#acct-num').textContent = acctReady() ? CFG.accessBankAcct : 'details sent after order';
+    showBankBox();
     next.textContent = CO.pay === 'card' ? 'Pay now' : 'Place order';
     status('#pay-status', '');
   }
@@ -921,7 +1046,7 @@ async function payCard() {
       key: CFG.paystackPublicKey, email: CO.delivery.email, amount: Math.round(o.total * 100), currency: 'NGN',
       metadata: { order_id: o.id, custom_fields: [{ display_name: 'Order', variable_name: 'order', value: '#' + o.short }, { display_name: 'Customer', variable_name: 'customer', value: CO.delivery.name }, { display_name: 'Phone', variable_name: 'phone', value: CO.delivery.phone }] },
       callback: r => { verifyCard(o, r.reference); },
-      onClose: () => { unbusy('Pay now'); status('#pay-status', 'Payment window closed. Your order is saved — tap Pay now to try again.', 'err'); },
+      onClose: () => { unbusy('Pay now'); status('#pay-status', 'Payment window closed. Your order is saved. Tap Pay now to try again.', 'err'); },
     }).openIframe();
   } catch (err) {
     console.error('[BS] card error', err);
@@ -938,7 +1063,7 @@ async function verifyCard(o, reference) {
     paid = !error && data?.paid === true;
   } catch {}
   orderDone(o.short, paid
-    ? `Payment confirmed — ${fmt(o.total)}. We’ll email you a receipt and send updates on WhatsApp until it’s at your door.`
+    ? `Payment of ${fmt(o.total)} confirmed. We’ll email you a receipt and send updates on WhatsApp until it’s at your door.`
     : `Payment received (ref ${reference}). We’re confirming it now and will email you shortly.`);
 }
 async function payTransfer() {
@@ -955,9 +1080,8 @@ async function payTransfer() {
       orders.unshift({ id: short, method: 'Bank Transfer – Access Bank', amount, delivery: CO.delivery, items: STATE.cart, at: new Date().toISOString() });
       store.set('bs_demo_orders', orders);
     }
-    orderDone(short, acctReady()
-      ? `Please transfer ${fmt(amount)} to Access Bank ${CFG.accessBankAcct} (${CFG.accessBankName}) and send the receipt on WhatsApp with order #${short}. We confirm within 24 hours.`
-      : `We’ll send our bank details by email or WhatsApp shortly. Please quote order #${short} with your payment.`);
+    orderDone(short, `Your order is saved. Please transfer ${fmt(amount)} using the details below. We’ve also emailed them to you.`);
+    const done = $('#bank-done'); done.innerHTML = bankBoxHTML(amount, short); done.hidden = false;
   } catch (err) {
     console.error('[BS] order error', err);
     unbusy('Try again');
