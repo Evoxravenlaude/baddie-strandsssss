@@ -163,6 +163,7 @@ document.addEventListener('DOMContentLoaded', () => {
   initOverlays();
   initCheckout();
   initAuth();
+  initReceipt();
   updateCartUI();
   if (STATE.cart.length) loadProducts().then(syncCart);
   initReveal();
@@ -252,6 +253,19 @@ function injectOverlays() {
     <button class="btn pink full" id="auth-finish">Finish</button>
   </div>
   <p class="status" id="auth-status" role="status"></p>
+</div>
+
+<div class="modal co-modal rc-modal" id="receipt-modal" role="dialog" aria-modal="true" aria-labelledby="rc-title">
+  <button class="round modal-x" data-close aria-label="Close">×</button>
+  <p class="eyebrow">Order <span id="rc-order"></span></p>
+  <h3 id="rc-title">Upload your receipt</h3>
+  <p class="muted small">A screenshot of your transfer or the bank’s PDF receipt. We check it against our account and confirm your order, usually within 24 hours.</p>
+  <label class="rc-drop" id="rc-drop">
+    <input type="file" id="rc-file" accept="image/*,application/pdf" hidden>
+    <span id="rc-preview"><b>Choose a file</b><small>Photo, screenshot or PDF · up to 5 MB</small></span>
+  </label>
+  <p class="status" id="rc-status" role="status"></p>
+  <div class="rc-foot"><button class="btn oval" data-close>Later</button><button class="btn pink" id="rc-send" disabled>Send receipt</button></div>
 </div>
 
 <div class="modal co-modal" id="checkout-modal" role="dialog" aria-modal="true" aria-labelledby="co-title">
@@ -905,6 +919,72 @@ function authDone() {
   renderAccount(); closeLayer(true);
   toast('Welcome', `Signed in as ${AUTH.user.email}`);
   if (window._bsPendingCheckout) { window._bsPendingCheckout = false; openCheckout(); }
+  if (window._bsPendingReceipt) { const id = window._bsPendingReceipt; window._bsPendingReceipt = null; openReceipt(id); }
+}
+
+/* ═════════ TRANSFER RECEIPT ═════════ */
+const RC = { id: null, file: null };
+async function openReceipt(orderId) {
+  if (!LIVE) { toast('Receipt upload', 'This works once the shop is connected to its database.'); return; }
+  if (!(await ensureSession())) { window._bsPendingReceipt = orderId; openAuth(); toast('Sign in first', 'Use the email you ordered with, then upload your receipt.'); return; }
+  RC.id = orderId; RC.file = null;
+  $('#rc-order').textContent = '#' + String(orderId).split('-')[0].toUpperCase();
+  $('#rc-preview').innerHTML = '<b>Choose a file</b><small>Photo, screenshot or PDF · up to 5 MB</small>';
+  $('#rc-file').value = ''; $('#rc-send').disabled = true; $('#rc-send').textContent = 'Send receipt';
+  status('#rc-status', '');
+  openLayer('#receipt-modal');
+}
+/* photos are shrunk (still easy to read), PDFs are sent as they are */
+function shrinkReceipt(file) {
+  if (file.type === 'application/pdf' || !file.type.startsWith('image/')) return Promise.resolve(file);
+  return new Promise(res => {
+    const img = new Image(), url = URL.createObjectURL(file);
+    img.onload = () => {
+      const k = Math.min(1, 1800 / Math.max(img.width, img.height));
+      const c = document.createElement('canvas'); c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      c.toBlob(b => res(b && b.size < file.size ? b : file), 'image/jpeg', .85);
+      URL.revokeObjectURL(url);
+    };
+    img.onerror = () => res(file);
+    img.src = url;
+  });
+}
+function initReceipt() {
+  $('#rc-file').addEventListener('change', async e => {
+    const f = e.target.files[0]; if (!f) return;
+    if (!/^image\/|application\/pdf/.test(f.type)) { status('#rc-status', 'Please choose a photo, screenshot or PDF.', 'err'); return; }
+    RC.file = await shrinkReceipt(f);
+    if (RC.file.size > 5 * 1024 * 1024) { RC.file = null; status('#rc-status', 'That file is over 5 MB. Try a screenshot instead.', 'err'); return; }
+    $('#rc-preview').innerHTML = RC.file.type === 'application/pdf'
+      ? `<b>${esc(f.name)}</b><small>PDF · tap to change</small>`
+      : `<img src="${URL.createObjectURL(RC.file)}" alt="Your receipt"><small>Tap to change</small>`;
+    status('#rc-status', ''); $('#rc-send').disabled = false;
+  });
+  $('#rc-send').addEventListener('click', async () => {
+    if (!RC.file || !RC.id) return;
+    const b = $('#rc-send'); b.disabled = true; b.textContent = 'Sending…';
+    try {
+      const c = await sb();
+      const ext = RC.file.type === 'application/pdf' ? 'pdf' : RC.file.type === 'image/png' ? 'png' : RC.file.type === 'image/webp' ? 'webp' : 'jpg';
+      const path = `${AUTH.user.id}/${RC.id}-${Date.now()}.${ext}`;
+      const up = await c.storage.from('receipts').upload(path, RC.file, { contentType: RC.file.type || 'image/jpeg', upsert: false });
+      if (up.error) throw up.error;
+      const { error } = await c.rpc('attach_receipt', { p_order: RC.id, p_path: path });
+      if (error) throw error;
+      c.functions.invoke('order-notify', { body: { order_id: RC.id, event: 'receipt' } }).catch(() => {});
+      closeLayer(true);
+      toast('Receipt sent', 'Thank you! We’ll confirm your order by email once we’ve checked it.');
+      $$(`[data-receipt="${RC.id}"]`).forEach(x => { x.disabled = true; x.textContent = 'Receipt sent ✓'; });
+    } catch (err) {
+      console.error('[BS] receipt', err);
+      b.disabled = false; b.textContent = 'Try again';
+      status('#rc-status', offline(err) ? 'Couldn’t reach the shop. Check your connection and try again.' : (err.message && !/jwt|policy|bucket/i.test(err.message) ? err.message : 'Couldn’t upload it. Please send it on WhatsApp instead.'), 'err');
+    }
+  });
+  // email link: …/#receipt-<order id>
+  const m = location.hash.match(/^#receipt-([0-9a-f-]{36})$/i);
+  if (m) { history.replaceState(null, '', location.pathname); setTimeout(() => openReceipt(m[1]), 300); }
 }
 
 /* ═════════ CHECKOUT ═════════ */
@@ -933,6 +1013,7 @@ function initCheckout() {
     $('#co-next').textContent = CO.pay === 'card' ? 'Pay now' : 'Place order';
     status('#pay-status', '');
   }));
+  document.addEventListener('click', e => { const r = e.target.closest('[data-receipt]'); if (r && !r.disabled) openReceipt(r.dataset.receipt); });
   // copy buttons in the bank details
   document.addEventListener('click', e => {
     const b = e.target.closest('[data-copy]'); if (!b) return;
@@ -953,7 +1034,7 @@ function bankBoxHTML(amount, ref) {
     ${row('Amount', fmt(amount), amt, 'Amount')}
     ${ref ? row('Reference', '#' + ref, ref, 'Reference') : ''}
     <p class="bk-note">${ref
-      ? `Use <b>#${esc(ref)}</b> as the transfer note, then send your receipt on <a data-wa href="https://wa.me/${esc(CFG.whatsappNum)}" target="_blank" rel="noopener">WhatsApp</a>. We confirm within 24 hours.`
+      ? `Use <b>#${esc(ref)}</b> as the transfer note, then upload your receipt below or send it on <a data-wa href="https://wa.me/${esc(CFG.whatsappNum)}" target="_blank" rel="noopener">WhatsApp</a>. We confirm within 24 hours.`
       : 'Tap <b>Place order</b> first. You’ll get an order number to use as the transfer note.'}</p>`;
 }
 function showBankBox() {
@@ -1072,7 +1153,7 @@ async function payTransfer() {
     let short, amount;
     if (LIVE) {
       const o = await placeOrder('transfer');
-      short = o.short; amount = o.total;
+      short = o.short; amount = o.total; CO.lastOrderId = o.id;
       (await sb()).functions.invoke('order-notify', { body: { order_id: o.id, event: 'placed' } }).catch(() => {});
     } else {
       short = Math.random().toString(36).slice(2, 10).toUpperCase(); amount = total();
@@ -1081,7 +1162,10 @@ async function payTransfer() {
       store.set('bs_demo_orders', orders);
     }
     orderDone(short, `Your order is saved. Please transfer ${fmt(amount)} using the details below. We’ve also emailed them to you.`);
-    const done = $('#bank-done'); done.innerHTML = bankBoxHTML(amount, short); done.hidden = false;
+    const done = $('#bank-done');
+    done.innerHTML = bankBoxHTML(amount, short)
+      + (LIVE && CO.lastOrderId ? `<button type="button" class="btn pink full rc-btn" data-receipt="${esc(CO.lastOrderId)}">Upload receipt</button><p class="bk-note">Paid already? Upload the screenshot here. You can also do it later from the link in your email.</p>` : '');
+    done.hidden = false;
   } catch (err) {
     console.error('[BS] order error', err);
     unbusy('Try again');
