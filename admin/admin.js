@@ -88,6 +88,11 @@ const api = {
     const { error } = await sb.from('site_content').upsert({ key: 'hair_care', value, updated_at: new Date().toISOString() });
     if (error) throw error;
   },
+  async receiptUrl(path) {
+    if (DEMO) return 'logo-pink.png';
+    const { data, error } = await sb.storage.from('receipts').createSignedUrl(path, 600);   // link works for 10 minutes
+    if (error) throw error; return data.signedUrl;
+  },
   async settings() {
     if (DEMO) return D.settings || {};
     const { data, error } = await sb.from('site_content').select('value').eq('key', 'settings').maybeSingle();
@@ -306,7 +311,7 @@ function renderOverview() {
   const att = [
     ...pending.map(o => /card/i.test(o.payment_method || '')
       ? `<div class="att"><p>Card payment not finished: ${esc(addr(o).name || 'a customer')}, ${fmt(o.total_amount)}<span>Order ${shortId(o.id)} · ${day(o.created_at)} · follow up or cancel</span></p><button class="btn oval small" data-order="${o.id}">Open</button></div>`
-      : `<div class="att"><p>Check your bank for <b>${fmt(o.total_amount)}</b> from ${esc(addr(o).name || 'a customer')}<span>Bank transfer · order ${shortId(o.id)} · ${day(o.created_at)}</span></p><button class="btn oval small" data-order="${o.id}">Open</button></div>`),
+      : `<div class="att"><p>Check your bank for <b>${fmt(o.total_amount)}</b> from ${esc(addr(o).name || 'a customer')}<span>Bank transfer · order ${shortId(o.id)} · ${day(o.created_at)}${o.receipt_path ? ' · <b class="rc-flag">receipt uploaded</b>' : ''}</span></p><button class="btn oval small" data-order="${o.id}">Open</button></div>`),
     ...toSend.map(o => `<div class="att"><p>Send ${shortId(o.id)} to ${esc(addr(o).city || '')}, ${esc(o.delivery_state || '')}<span>Paid · ${esc(addr(o).name || '')}</span></p><button class="btn oval small" data-order="${o.id}">Open</button></div>`),
   ];
   $('#attention').innerHTML = att.length ? att.slice(0, 6).join('') : '<p class="empty">All caught up. Nothing waiting on you.</p>';
@@ -328,7 +333,7 @@ function renderOrders() {
       <span class="who"><b>${esc(a.name || 'Customer')}</b><span>${esc(a.phone || '')}</span></span>
       <span class="state muted">${esc(o.delivery_state || '')}</span>
       <span class="amt">${fmt(o.total_amount)}</span>
-      <span>${pill(o.status)}</span></button>`;
+      <span>${pill(o.status)}${o.receipt_path && o.status === 'Pending' ? '<small class="rc-flag">Receipt in</small>' : ''}</span></button>`;
   }).join('') : '<p class="empty">No orders here.</p>';
 }
 function openOrder(id) {
@@ -356,7 +361,21 @@ function openOrder(id) {
       <div class="fee-row"><input class="input" id="od-fee" inputmode="numeric" placeholder="e.g. 3500" value="${o.delivery_fee ? esc(String(Math.round(o.delivery_fee))) : ''}" aria-label="Delivery fee in naira">
         <button class="btn pink small" id="od-fee-save">${o.delivery_fee ? 'Update &amp; tell customer' : 'Save &amp; tell customer'}</button></div>
       <p class="muted small">${o.delivery_fee ? `Customer was told ${fmt(o.delivery_fee)} for ${esc(o.delivery_state || 'their address')}.` : 'Not set yet. The customer is emailed the amount when you save.'}</p></div>
-    <div class="od-sec"><h3>Payment</h3><div class="kv">${esc(o.payment_method || 'Not recorded')}<br><span>Reference: ${esc(o.payment_ref || 'Not recorded')}</span></div></div>`;
+    <div class="od-sec"><h3>Payment</h3><div class="kv">${esc(o.payment_method || 'Not recorded')}<br><span>Reference: ${esc(o.payment_ref || 'Not recorded')}</span></div>
+      ${/transfer/i.test(o.payment_method || '') ? (o.receipt_path
+        ? `<div class="rc-box" id="od-receipt"><p class="muted small">Receipt uploaded ${dayTime(o.receipt_at)}. Check it matches ${fmt(o.total_amount)} in your Access Bank app before marking paid.</p><button class="btn oval small" id="od-rc-open">View receipt</button><div id="od-rc-view"></div></div>`
+        : '<p class="muted small">No receipt uploaded yet. The customer can upload one from their order email.</p>') : ''}</div>`;
+  $('#od-rc-open')?.addEventListener('click', async e => {
+    const btn = e.currentTarget; btn.disabled = true; btn.textContent = 'Opening…';
+    try {
+      const url = await api.receiptUrl(o.receipt_path);
+      const pdf = /\.pdf$/i.test(o.receipt_path);
+      $('#od-rc-view').innerHTML = pdf
+        ? `<a class="btn pink small" href="${esc(url)}" target="_blank" rel="noopener">Open PDF receipt</a>`
+        : `<a href="${esc(url)}" target="_blank" rel="noopener"><img class="rc-img" src="${esc(url)}" alt="Transfer receipt"></a>`;
+      btn.remove();
+    } catch { btn.disabled = false; btn.textContent = 'View receipt'; toast('Couldn’t open the receipt. Try again.'); }
+  });
   $('#od-fee-save').addEventListener('click', async () => {
     const raw = $('#od-fee').value.replace(/[^\d]/g, '');
     if (!raw) { toast('Type the delivery fee in naira, e.g. 3500.'); $('#od-fee').focus(); return; }
