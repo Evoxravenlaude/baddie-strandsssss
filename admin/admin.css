@@ -1,4 +1,4 @@
-/* BADDIE STRANDS — admin dashboard (pink & black) */
+/* BADDIE STRANDS: admin dashboard (pink & black) */
 :root{
   --pink:#ff3385;--blush:#ffd3e4;--black:#0a0a0a;--panel:#141012;--panel2:#1b1417;
   --line:rgba(255,51,133,.2);--dim:rgba(255,211,228,.6);
@@ -253,3 +253,22 @@ input:focus-visible+.switch{outline:2px solid var(--pink);outline-offset:2px}
 /* delivery fee per order */
 .od-sec h3 .hint{font-family:inherit;font-size:.72rem;color:var(--dim);font-weight:400;margin-left:6px;text-transform:none;letter-spacing:0}
 .fee-row{display:grid;grid-template-columns:1fr auto;gap:8px;align-items:center;margin-bottom:6px}
+
+/* several photos, each can be tied to a colour */
+.photos .lab{font-size:.8rem;color:var(--dim);display:block;margin-bottom:8px}
+.photos .hint{display:block;margin-top:2px}
+.ph-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(132px,1fr));gap:10px;margin-bottom:10px}
+.ph-tile{position:relative;border:1px solid var(--line);border-radius:14px;padding:6px;display:grid;gap:6px}
+.ph-tile.cover{border-color:var(--pink,#ff3385)}
+.ph-tile img,.ph-bad{width:100%;aspect-ratio:4/5;object-fit:cover;border-radius:10px;background:#140a0f;display:grid;place-items:center;font-size:.7rem;color:var(--dim)}
+.ph-tag{position:absolute;top:12px;left:12px;background:var(--pink,#ff3385);color:#0a0a0a;font-size:.6rem;letter-spacing:.1em;text-transform:uppercase;padding:3px 8px;border-radius:99px}
+.ph-tile select.input{padding:6px 8px;font-size:.75rem;height:auto}
+.ph-acts{display:flex;gap:6px;align-items:center}
+.ph-acts button{font-size:.7rem;color:var(--dim);border:1px solid var(--line);border-radius:99px;padding:4px 8px}
+.ph-acts .x{margin-left:auto;width:28px;height:28px;padding:0;border-radius:50%}
+.ph-empty{grid-column:1/-1;margin:0}
+/* shop switches */
+.switches{border:1px solid var(--line);border-radius:18px;padding:14px 16px;margin-bottom:16px;display:grid;gap:10px}
+.switches .eyebrow{margin:0}
+.switches .toggle-row small{display:block;font-size:.72rem;color:var(--dim);margin-top:2px}
+.p-meta{font-size:.72rem;color:var(--dim)}

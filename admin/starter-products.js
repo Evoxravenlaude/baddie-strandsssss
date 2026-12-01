@@ -1,5 +1,5 @@
 // ============================================================
-// BADDIE STRANDS — Store Data
+// BADDIE STRANDS: Store Data
 // Edit this file to update products, delivery zones,
 // and the starter hair-care text (the admin dashboard can replace both).
 // This file is loaded by index.html via <script src="data.js">
@@ -166,7 +166,7 @@ const STORE_DATA = {
       hot: true,
       new: false,
       image: "https://images.unsplash.com/photo-1489980557514-251d61e3eeb6?w=600&q=80",
-      description: "Put it on in 60 seconds — no glue, no tape, no mess. Adjustable band and combs that secure it firmly all day. The water wave texture is playful yet polished.",
+      description: "Put it on in 60 seconds. No glue, no tape, no mess. Adjustable band and combs that secure it firmly all day. The water wave texture is playful yet polished.",
       features: [
         "Glueless Installation",
         "Adjustable Band + Combs",
@@ -347,25 +347,25 @@ const STORE_DATA = {
       {
         num: "01",
         title: "Know Your Hair Type",
-        body: "From 1A to 4C — understanding your curl pattern, porosity, and density is the first step. High porosity hair absorbs moisture fast but loses it just as quickly. Low porosity needs heat to open the cuticle. Knowing this changes everything.",
+        body: "From 1A to 4C, understanding your curl pattern, porosity, and density is the first step. High porosity hair absorbs moisture fast but loses it just as quickly. Low porosity needs heat to open the cuticle. Knowing this changes everything.",
         link: "Explore Hair Types"
       },
       {
         num: "02",
         title: "Virgin vs Remy Hair",
-        body: "Virgin hair has never been chemically processed — it is the purest form. Remy hair means the cuticles are aligned in one direction, preventing tangling. All Baddie Strands products are virgin AND Remy — never settle for less.",
+        body: "Virgin hair has never been chemically processed. It is the purest form. Remy hair means the cuticles are aligned in one direction, preventing tangling. All Baddie Strands products are virgin AND Remy. Never settle for less.",
         link: "Learn the Difference"
       },
       {
         num: "03",
         title: "Lace Types Explained",
-        body: "HD lace is the thinnest, most transparent — it disappears on all skin tones. 13×4 covers ear-to-ear, 13×6 adds depth for parting, 360 lace covers the full perimeter. Choose based on your styling needs.",
+        body: "HD lace is the thinnest, most transparent, so it disappears on all skin tones. 13×4 covers ear-to-ear, 13×6 adds depth for parting, 360 lace covers the full perimeter. Choose based on your styling needs.",
         link: "Compare Lace Types"
       },
       {
         num: "04",
         title: "Density Guide",
-        body: "Density is how full the wig looks. 150% is natural and light. 180% is full and glamorous. 200% is the maximum — dramatic, show-stopping volume. Choose based on your lifestyle and the look you want.",
+        body: "Density is how full the wig looks. 150% is natural and light. 180% is full and glamorous. 200% is the maximum: dramatic, show-stopping volume. Choose based on your lifestyle and the look you want.",
         link: "Find Your Density"
       },
       {
@@ -384,18 +384,18 @@ const STORE_DATA = {
 
     care: {
       "Washing": [
-        { title: "Detangle Before Washing",    body: "Always detangle from tips to roots using a wide-tooth comb or your fingers. Never start from the root — you will cause unnecessary breakage and matting." },
+        { title: "Detangle Before Washing",    body: "Always detangle from tips to roots using a wide-tooth comb or your fingers. Never start from the root, or you will cause unnecessary breakage and matting." },
         { title: "Use Sulphate-Free Shampoo",  body: "Sulphates strip the hair of natural oils. Use a moisturising, sulphate-free shampoo diluted slightly in warm water for a gentle, even cleanse." },
-        { title: "Wash in Downward Strokes",   body: "Work the shampoo gently downward, following the direction of the cuticle. Never scrub in circular motions — this causes frizz and tangling." },
+        { title: "Wash in Downward Strokes",   body: "Work the shampoo gently downward, following the direction of the cuticle. Never scrub in circular motions, as this causes frizz and tangling." },
         { title: "Deep Condition Every Wash",  body: "Apply conditioner from mid-shaft to ends. Leave for 15–30 minutes under a plastic cap. Human hair needs this external moisture since it no longer receives natural scalp oils." },
         { title: "Rinse with Cool Water",      body: "Always finish with a cool water rinse. Cold water closes the cuticle, sealing in moisture and locking in that mirror shine." },
-        { title: "Air Dry or Low Heat",        body: "Pat gently with a microfibre towel — never rub. Air dry on a wig stand or use a blow dryer on the lowest heat setting with a diffuser." }
+        { title: "Air Dry or Low Heat",        body: "Pat gently with a microfibre towel. Never rub. Air dry on a wig stand or use a blow dryer on the lowest heat setting with a diffuser." }
       ],
       "Styling": [
         { title: "Always Use Heat Protectant",         body: "Even if the hair is heat resistant, apply a thermal protectant spray before any heat styling. This preserves the integrity of the hair and extends its lifespan significantly." },
         { title: "Flat Iron at the Right Temperature", body: "For fine or coloured hair, use 150–180°C. For thick, coarse hair, go up to 220°C. Never exceed 230°C. Use professional-grade flat irons for smooth, even results." },
-        { title: "Curl with a Wand, Set with Cool Air",body: "After curling, let each curl cool completely before releasing — this sets the curl for all-day hold. Hit with cool air from a dryer to lock them in place." },
-        { title: "Avoid Alcohol-Based Products",       body: "Many hairsprays and styling gels contain drying alcohols. Check the label for ethanol or isopropyl alcohol — these will dry out and damage your hair over time." }
+        { title: "Curl with a Wand, Set with Cool Air",body: "After curling, let each curl cool completely before releasing. This sets the curl for all-day hold. Hit with cool air from a dryer to lock them in place." },
+        { title: "Avoid Alcohol-Based Products",       body: "Many hairsprays and styling gels contain drying alcohols. Check the label for ethanol or isopropyl alcohol, as these will dry out and damage your hair over time." }
       ],
       "Storage": [
         { title: "Always Store on a Wig Stand",  body: "A wig stand maintains the shape of the cap and prevents the hair from being crushed or tangled. Invest in a quality mannequin head or collapsible wig stand." },

@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
-  <title>Baddie Strands — Shop dashboard</title>
+  <title>Baddie Strands | Shop dashboard</title>
   <meta name="theme-color" content="#0a0a0a">
   <link rel="icon" type="image/png" href="logo-nav.png">
   <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -24,7 +24,7 @@
     <p class="eyebrow">Shop dashboard</p>
     <div id="login-live">
       <h1>Sign in</h1>
-      <p class="muted">Enter the shop email. We’ll send a 6-digit code — no password to remember.</p>
+      <p class="muted">Enter the shop email. We’ll send a 6-digit code, no password to remember.</p>
       <div class="login-step" id="ls-email">
         <input class="input" type="email" id="l-email" placeholder="baddiestrands@gmail.com" autocomplete="email" aria-label="Email">
         <button class="btn pink full" id="l-send">Send code</button>
@@ -38,7 +38,7 @@
     </div>
     <div id="login-demo" hidden>
       <h1>Not connected yet</h1>
-      <p class="muted">The dashboard isn’t linked to the shop’s database yet. You can look around with sample orders and products — nothing you change will be saved.</p>
+      <p class="muted">The dashboard isn’t linked to the shop’s database yet. You can look around with sample orders and products. Nothing you change will be saved.</p>
       <button class="btn pink full" id="l-demo">Open with sample data</button>
       <p class="muted small">To connect: add the Supabase details in <b>config.js</b>.</p>
     </div>
@@ -65,7 +65,7 @@
   </aside>
 
   <main class="main">
-    <div class="demo-note" id="demo-note" hidden>Sample data — changes here aren’t saved.</div>
+    <div class="demo-note" id="demo-note" hidden>Sample data: changes here aren’t saved.</div>
 
     <!-- OVERVIEW -->
     <section class="view" id="v-overview">
@@ -105,6 +105,12 @@
       <div class="import" id="import-box" hidden>
         <p><b>Your shop has no products yet.</b> Tap <b>+ Add product</b> to add the first one. Until then the shop shows a “new pieces are on the way” note.</p>
       </div>
+      <div class="switches" id="shop-switches">
+        <p class="eyebrow">On the shop</p>
+        <label class="toggle-row"><input type="checkbox" data-setting="show_human"><span class="switch"></span><span>Human hair section<small id="sw-human-note"></small></span></label>
+        <label class="toggle-row"><input type="checkbox" data-setting="show_blend"><span class="switch"></span><span>Blend hair section<small id="sw-blend-note"></small></span></label>
+        <label class="toggle-row"><input type="checkbox" data-setting="show_model_no"><span class="switch"></span><span>Show product numbers<small>Shoppers can see and filter by each product’s number.</small></span></label>
+      </div>
       <div class="toolbar"><div class="chips" id="product-filters"></div><input class="input search" id="product-search" placeholder="Search products" aria-label="Search products"></div>
       <div class="p-grid" id="products-grid"></div>
     </section>
@@ -142,13 +148,13 @@
       <header class="v-head"><div><p class="eyebrow">Help</p><h1>How this works</h1></div></header>
       <div class="help">
         <details open><summary>A new order comes in</summary>
-          <p>It shows on <b>Overview</b> and in <b>Orders</b>. Card payments arrive already marked <b>Paid · preparing</b>. Bank transfers arrive as <b>Waiting for payment</b> — check your Access Bank app, and once the money is there, open the order and tap <b>Paid · preparing</b>.</p></details>
+          <p>It shows on <b>Overview</b> and in <b>Orders</b>. Card payments arrive already marked <b>Paid · preparing</b>. Bank transfers arrive as <b>Waiting for payment</b>. Check your Access Bank app, and once the money is there, open the order and tap <b>Paid · preparing</b>.</p></details>
         <details><summary>Sending an order out</summary>
           <p>When the rider picks it up, tap <b>Out for delivery</b>. When the customer has it, tap <b>Delivered</b>. Use the WhatsApp button on the order to message the customer in one tap.</p></details>
         <details><summary>Adding or changing a product</summary>
-          <p>Go to <b>Products</b> → <b>+ Add product</b>, or tap any product to edit it. Add a photo, name, price, lengths and colours, then <b>Save</b>. It appears on the shop straight away (shoppers may need to refresh).</p></details>
+          <p>Go to <b>Products</b> → <b>+ Add product</b>, or tap any product to edit it. Add photos (tag each with a colour if you like), name, sizes, prices and colours, then <b>Save</b>. It appears on the shop straight away (shoppers may need to refresh).</p></details>
         <details><summary>Hiding a product that’s sold out</summary>
-          <p>Switch <b>On shop</b> off on the product card. It stays here so you can switch it back on when it’s restocked. Or set stock to 0 — the shop then shows “Sold out”.</p></details>
+          <p>Switch <b>On shop</b> off on the product card. It stays here so you can switch it back on when it’s restocked. Or set stock to 0 and the shop then shows “Sold out”.</p></details>
         <details><summary>Sales and discounts</summary>
           <p>Edit the product and put the old price in <b>Was (optional)</b>. The shop shows it crossed out next to the new price.</p></details>
         <details><summary>Changing the hair care text</summary>
@@ -174,17 +180,22 @@
 <aside class="drawer wide" id="product-drawer" role="dialog" aria-modal="true" aria-labelledby="pd-title">
   <div class="drawer-head"><div><p class="eyebrow">Product</p><h2 id="pd-title">Add product</h2></div><button class="round" data-close aria-label="Close">×</button></div>
   <form class="drawer-body form" id="pd-form" novalidate>
-    <div class="photo-row">
-      <div class="photo" id="pd-photo"><span>No photo</span></div>
-      <div>
-        <label class="btn oval file-btn">Choose photo<input type="file" id="pd-file" accept="image/*" hidden></label>
-        <p class="muted small">A clear photo on a plain background works best. We shrink it automatically so the shop stays fast.</p>
-      </div>
+    <div class="photos">
+      <span class="lab">Photos <span class="hint">The first photo is the cover. Tag a photo with a colour and shoppers see it when they pick that colour.</span></span>
+      <div class="ph-grid" id="pd-photos"></div>
+      <label class="btn oval file-btn">+ Add photos<input type="file" id="pd-file" accept="image/*" multiple hidden></label>
+      <p class="muted small">You can pick several at once. We shrink them automatically so the shop stays fast.</p>
     </div>
     <label>Name<input class="input" id="pd-name" required placeholder="e.g. Bone Straight Silky Wig"></label>
     <div class="grid2">
       <label>Kind of product<input class="input" id="pd-type" placeholder="e.g. Frontal wig"></label>
       <label>Section on shop<select class="input" id="pd-category"><option value="wigs">Wigs</option><option value="bundles">Bundles</option><option value="extensions">Extensions</option></select></label>
+      <label>Hair<select class="input" id="pd-kind"><option value="">Not set</option><option value="human">Human hair</option><option value="blend">Blend hair</option></select></label>
+      <label>Product number <span class="hint">optional</span><input class="input" id="pd-model" placeholder="e.g. BS-014"></label>
+      <label>Density <span class="hint">optional</span><input class="input" id="pd-density" list="density-list" placeholder="e.g. 180%"></label>
+      <label>Lace <span class="hint">optional</span><input class="input" id="pd-lace" list="lace-list" placeholder="e.g. 13x4 HD frontal"></label>
+      <datalist id="density-list"><option>130%</option><option>150%</option><option>180%</option><option>200%</option><option>250%</option><option>300%</option></datalist>
+      <datalist id="lace-list"><option>No lace</option><option>4x4 closure</option><option>5x5 closure</option><option>6x6 closure</option><option>13x4 frontal</option><option>13x6 frontal</option><option>360 lace</option><option>Full lace</option><option>HD lace</option><option>Transparent lace</option></datalist>
       <label hidden>Label<select class="input" id="pd-badge"><option value="">None</option><option value="hot">Bestseller</option><option value="new">New in</option></select></label>
     </div>
     <div class="sizes">

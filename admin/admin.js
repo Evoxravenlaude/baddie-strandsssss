@@ -1,5 +1,5 @@
 /* ============================================================
-   BADDIE STRANDS — admin dashboard
+   BADDIE STRANDS: admin dashboard
    Separate from the shop. Reads/writes the same Supabase
    database. Without Supabase details it runs on sample data.
    ============================================================ */
@@ -88,6 +88,16 @@ const api = {
     const { error } = await sb.from('site_content').upsert({ key: 'hair_care', value, updated_at: new Date().toISOString() });
     if (error) throw error;
   },
+  async settings() {
+    if (DEMO) return D.settings || {};
+    const { data, error } = await sb.from('site_content').select('value').eq('key', 'settings').maybeSingle();
+    if (error) throw error; return data?.value || {};
+  },
+  async saveSettings(value) {
+    if (DEMO) { D.settings = value; return; }
+    const { error } = await sb.from('site_content').upsert({ key: 'settings', value, updated_at: new Date().toISOString() });
+    if (error) throw error;
+  },
   notify(order_id, event) {
     if (DEMO) return;
     sb.functions.invoke('order-notify', { body: { order_id, event } }).catch(() => {});
@@ -134,7 +144,7 @@ function sampleData() {
 }
 
 /* ── state ──────────────────────────────────────────────── */
-const S = { hc: null, hcTab: 0, view: 'overview', orders: [], products: [], subs: [], oFilter: 'all', oSearch: '', pFilter: 'all', pSearch: '' };
+const S = { settings: {}, hc: null, hcTab: 0, view: 'overview', orders: [], products: [], subs: [], oFilter: 'all', oSearch: '', pFilter: 'all', pSearch: '' };
 
 /* ═════════ SIGN IN ═════════ */
 document.addEventListener('DOMContentLoaded', async () => {
@@ -169,7 +179,7 @@ function initLogin() {
     const { error } = await sb.auth.signInWithOtp({ email, options: { shouldCreateUser: true } });
     $('#l-send').disabled = false; $('#l-send').textContent = 'Send code';
     if (error) { lStatus(error.message); return; }
-    $('#ls-email').hidden = true; $('#ls-code').hidden = false; lStatus('Code sent — check the inbox.', true); cells[0].focus();
+    $('#ls-email').hidden = true; $('#ls-code').hidden = false; lStatus('Code sent. Check the inbox.', true); cells[0].focus();
   };
   const verify = async () => {
     const token = cells.map(c => c.value).join('');
@@ -196,9 +206,10 @@ async function refresh() {
   try {
     [S.orders, S.products, S.subs] = await Promise.all([api.orders(), api.products(), api.subscribers()]);
     loadHairCare(await api.hairCare().catch(() => null));
+    S.settings = await api.settings().catch(() => ({}));
   } catch (e) {
     console.error(e);
-    toast('Couldn’t load everything — check the database setup (see README).');
+    toast('Couldn’t load everything. Check the database setup (see README).');
   }
   renderAll();
 }
@@ -224,7 +235,7 @@ function initShell() {
   $('#import-starter')?.addEventListener('click', async e => {
     e.target.disabled = true; e.target.textContent = 'Loading…';
     try { await api.importStarter(); S.products = await api.products(); renderProducts(); toast('Starter products loaded.'); }
-    catch (err) { console.error(err); toast('Couldn’t load them — has the database setup been run?'); }
+    catch (err) { console.error(err); toast('Couldn’t load them. Has the database setup been run?'); }
     e.target.disabled = false; e.target.textContent = 'Load starter products';
   });
   $('#products-grid').addEventListener('click', e => { const c = e.target.closest('[data-edit]'); if (c) openProduct(+c.dataset.edit); });
@@ -232,7 +243,7 @@ function initShell() {
     const t = e.target.closest('[data-vis]'); if (!t) return;
     const p = S.products.find(x => x.id === +t.dataset.vis);
     try { await api.saveProduct({ id: p.id, visible: t.checked }); p.visible = t.checked; renderProducts(); toast(t.checked ? 'Now showing on the shop.' : 'Hidden from the shop.'); }
-    catch { t.checked = !t.checked; toast('Couldn’t update — try again.'); }
+    catch { t.checked = !t.checked; toast('Couldn’t update. Try again.'); }
   });
 
   $('#copy-emails').addEventListener('click', () => {
@@ -241,6 +252,7 @@ function initShell() {
   });
   $('#export-subs').addEventListener('click', () => download('subscribers.csv', [['Email', 'Joined'], ...S.subs.map(s => [s.email, day(s.created_at)])]));
   initProductForm();
+  initSwitches();
   window.addEventListener('hashchange', () => go(location.hash.slice(1)));
 }
 function go(view) {
@@ -252,6 +264,27 @@ function go(view) {
   window.scrollTo(0, 0);
 }
 function renderAll() { renderOverview(); renderOrders(); renderProducts(); renderSubs(); }
+
+/* ═════════ SHOP SWITCHES ═════════ */
+function renderSwitches() {
+  $$('#shop-switches [data-setting]').forEach(i => { i.checked = !!S.settings[i.dataset.setting]; });
+  const n = k => S.products.filter(p => p.visible && p.hair_kind === k).length;
+  const note = (k, on) => { const c = n(k); return c ? `${c} product${c > 1 ? 's' : ''} on the shop.` : `No products set to ${k === 'human' ? 'Human' : 'Blend'} hair yet${on ? ', so it stays hidden' : ''}.`; };
+  $('#sw-human-note').textContent = note('human', S.settings.show_human);
+  $('#sw-blend-note').textContent = note('blend', S.settings.show_blend);
+}
+function initSwitches() {
+  $('#shop-switches').addEventListener('change', async e => {
+    const i = e.target.closest('[data-setting]'); if (!i) return;
+    const next = { ...S.settings, [i.dataset.setting]: i.checked };
+    const k = i.dataset.setting.replace('show_', ''), empty = (k === 'human' || k === 'blend') && !S.products.some(p => p.visible && p.hair_kind === k);
+    try {
+      await api.saveSettings(next); S.settings = next; renderSwitches();
+      toast(!i.checked ? 'Turned off. Hidden from the shop.' : empty ? `Turned on. It appears once a product is set to ${k === 'human' ? 'Human' : 'Blend'} hair.` : 'Turned on. The shop shows it now.');
+    }
+    catch { i.checked = !i.checked; toast('Couldn’t save. Try again.'); }
+  });
+}
 
 /* ═════════ OVERVIEW ═════════ */
 function renderOverview() {
@@ -272,7 +305,7 @@ function renderOverview() {
 
   const att = [
     ...pending.map(o => /card/i.test(o.payment_method || '')
-      ? `<div class="att"><p>Card payment not finished — ${esc(addr(o).name || 'a customer')}, ${fmt(o.total_amount)}<span>Order ${shortId(o.id)} · ${day(o.created_at)} · follow up or cancel</span></p><button class="btn oval small" data-order="${o.id}">Open</button></div>`
+      ? `<div class="att"><p>Card payment not finished: ${esc(addr(o).name || 'a customer')}, ${fmt(o.total_amount)}<span>Order ${shortId(o.id)} · ${day(o.created_at)} · follow up or cancel</span></p><button class="btn oval small" data-order="${o.id}">Open</button></div>`
       : `<div class="att"><p>Check your bank for <b>${fmt(o.total_amount)}</b> from ${esc(addr(o).name || 'a customer')}<span>Bank transfer · order ${shortId(o.id)} · ${day(o.created_at)}</span></p><button class="btn oval small" data-order="${o.id}">Open</button></div>`),
     ...toSend.map(o => `<div class="att"><p>Send ${shortId(o.id)} to ${esc(addr(o).city || '')}, ${esc(o.delivery_state || '')}<span>Paid · ${esc(addr(o).name || '')}</span></p><button class="btn oval small" data-order="${o.id}">Open</button></div>`),
   ];
@@ -323,7 +356,7 @@ function openOrder(id) {
       <div class="fee-row"><input class="input" id="od-fee" inputmode="numeric" placeholder="e.g. 3500" value="${o.delivery_fee ? esc(String(Math.round(o.delivery_fee))) : ''}" aria-label="Delivery fee in naira">
         <button class="btn pink small" id="od-fee-save">${o.delivery_fee ? 'Update &amp; tell customer' : 'Save &amp; tell customer'}</button></div>
       <p class="muted small">${o.delivery_fee ? `Customer was told ${fmt(o.delivery_fee)} for ${esc(o.delivery_state || 'their address')}.` : 'Not set yet. The customer is emailed the amount when you save.'}</p></div>
-    <div class="od-sec"><h3>Payment</h3><div class="kv">${esc(o.payment_method || '—')}<br><span>Reference: ${esc(o.payment_ref || '—')}</span></div></div>`;
+    <div class="od-sec"><h3>Payment</h3><div class="kv">${esc(o.payment_method || 'Not recorded')}<br><span>Reference: ${esc(o.payment_ref || 'Not recorded')}</span></div></div>`;
   $('#od-fee-save').addEventListener('click', async () => {
     const raw = $('#od-fee').value.replace(/[^\d]/g, '');
     if (!raw) { toast('Type the delivery fee in naira, e.g. 3500.'); $('#od-fee').focus(); return; }
@@ -344,7 +377,7 @@ function openOrder(id) {
       if (ev) api.notify(o.id, ev);
       toast(`Marked as “${STATUS[st].label}”.${ev && !DEMO ? ' Customer emailed.' : ''}`);
     }
-    catch { toast('Couldn’t update — try again.'); }
+    catch { toast('Couldn’t update. Try again.'); }
   }));
   openDrawer('#order-drawer');
 }
@@ -364,17 +397,17 @@ function download(name, rows) {
 /* ═════════ PRODUCTS ═════════ */
 function renderProducts() {
   $('#import-box').hidden = S.products.length > 0;
-  const cats = [['all', 'All'], ['wigs', 'Wigs'], ['bundles', 'Bundles'], ['extensions', 'Extensions'], ['hidden', 'Hidden']];
-  $('#product-filters').innerHTML = cats.map(([k, l]) => {
-    const n = k === 'all' ? S.products.length : k === 'hidden' ? S.products.filter(p => !p.visible).length : S.products.filter(p => p.category === k).length;
-    return `<button class="chip${S.pFilter === k ? ' active' : ''}" data-f="${k}">${l}<b>${n}</b></button>`;
-  }).join('');
-  let list = S.pFilter === 'all' ? S.products : S.pFilter === 'hidden' ? S.products.filter(p => !p.visible) : S.products.filter(p => p.category === S.pFilter);
-  if (S.pSearch) list = list.filter(p => `${p.name} ${p.type}`.toLowerCase().includes(S.pSearch));
+  renderSwitches();
+  const match = (p, k) => k === 'all' ? true : k === 'hidden' ? !p.visible : k === 'human' || k === 'blend' ? p.hair_kind === k : p.category === k;
+  const cats = [['all', 'All'], ['wigs', 'Wigs'], ['bundles', 'Bundles'], ['extensions', 'Extensions'], ['human', 'Human hair'], ['blend', 'Blend hair'], ['hidden', 'Hidden']]
+    .filter(([k]) => ['all', 'wigs', 'bundles', 'extensions'].includes(k) || S.products.some(p => match(p, k)));
+  $('#product-filters').innerHTML = cats.map(([k, l]) => `<button class="chip${S.pFilter === k ? ' active' : ''}" data-f="${k}">${l}<b>${S.products.filter(p => match(p, k)).length}</b></button>`).join('');
+  let list = S.products.filter(p => match(p, S.pFilter));
+  if (S.pSearch) list = list.filter(p => `${p.name} ${p.type} ${p.model_no || ''}`.toLowerCase().includes(S.pSearch));
   $('#products-grid').innerHTML = list.map(p => `
     <div class="p-card${p.visible ? '' : ' off'}">
-      <div class="p-img" data-edit="${p.id}">${p.badge ? `<span class="p-badge">${p.badge === 'hot' ? 'Bestseller' : 'New in'}</span>` : ''}${p.image_url ? `<img src="${esc(p.image_url)}" alt="" loading="lazy" onerror="this.replaceWith(Object.assign(document.createElement('img'),{src:'logo-pink.png',className:'ph',alt:''}))">` : '<img src="logo-pink.png" class="ph" alt="">'}</div>
-      <div class="p-info" data-edit="${p.id}"><b>${esc(p.name)}</b><span>${listPrice(p)}</span><span>${stockLine(p)}</span></div>
+      <div class="p-img" data-edit="${p.id}">${p.image_url ? `<img src="${esc(p.image_url)}" alt="" loading="lazy" onerror="this.replaceWith(Object.assign(document.createElement('img'),{src:'logo-pink.png',className:'ph',alt:''}))">` : '<img src="logo-pink.png" class="ph" alt="">'}</div>
+      <div class="p-info" data-edit="${p.id}"><b>${esc(p.name)}</b>${p.model_no || p.hair_kind ? `<span class="p-meta">${[p.model_no && 'No. ' + esc(p.model_no), p.hair_kind && (p.hair_kind === 'human' ? 'Human hair' : 'Blend hair'), Array.isArray(p.images) && p.images.length > 1 ? p.images.length + ' photos' : ''].filter(Boolean).join(' · ')}</span>` : ''}<span>${listPrice(p)}</span><span>${stockLine(p)}</span></div>
       <div class="p-foot"><label class="mini-toggle"><input type="checkbox" data-vis="${p.id}" ${p.visible ? 'checked' : ''}><span class="switch"></span>On shop</label><button class="link" data-edit="${p.id}">Edit</button></div>
     </div>`).join('') || (S.products.length ? '<p class="empty">No products match.</p>' : '');
 }
@@ -391,7 +424,7 @@ function stockLine(p) {
   const out = o.filter(x => (+x.stock || 0) <= 0).map(x => x.length);
   return `${p.stock} in stock` + (out.length ? ` · ${out.join(', ')} sold out` : '');
 }
-let EDIT = null, PHOTO = null;
+let EDIT = null, PHOTOS = [];   // [{ url?, blob?, src, color }]
 /* one row per length: its own price, optional "was" price and stock */
 function sizeRow(o = {}) {
   const v = x => (x === null || x === undefined || x === '') ? '' : esc(String(x));
@@ -425,6 +458,23 @@ function sizeSummary() {
 function colourRow(hex = '#1a1008', name = '') {
   return `<div class="c-row"><input type="color" value="${esc(hex)}" aria-label="Colour"><input class="input" value="${esc(name)}" placeholder="Colour name, e.g. Jet Black" aria-label="Colour name"><button type="button" class="x" aria-label="Remove colour">×</button></div>`;
 }
+const colourNames = () => $$('#pd-colors .c-row').map(r => r.querySelector('.input').value.trim()).filter(Boolean);
+function renderPhotos() {
+  const names = colourNames();
+  $('#pd-photos').innerHTML = PHOTOS.map((ph, i) => `
+    <div class="ph-tile${i ? '' : ' cover'}">
+      <img src="${esc(ph.src)}" alt="" onerror="this.replaceWith(Object.assign(document.createElement('span'),{textContent:'Photo not loading',className:'ph-bad'}))">
+      ${i ? '' : '<span class="ph-tag">Cover</span>'}
+      <select class="input" data-i="${i}" aria-label="Colour for this photo">
+        <option value="">All colours</option>
+        ${names.map(n => `<option${ph.color === n ? ' selected' : ''}>${esc(n)}</option>`).join('')}
+      </select>
+      <div class="ph-acts">
+        ${i ? `<button type="button" data-ph="cover" data-i="${i}">Make cover</button><button type="button" data-ph="left" data-i="${i}" aria-label="Move earlier">←</button>` : ''}
+        <button type="button" class="x" data-ph="del" data-i="${i}" aria-label="Remove photo">×</button>
+      </div>
+    </div>`).join('') || '<p class="muted small ph-empty">No photos yet.</p>';
+}
 function initProductForm() {
   $('#pd-add-color').addEventListener('click', () => $('#pd-colors').insertAdjacentHTML('beforeend', colourRow()));
   $('#pd-add-size').addEventListener('click', () => {
@@ -434,27 +484,46 @@ function initProductForm() {
   });
   $('#pd-sizes').addEventListener('click', e => { if (e.target.closest('.x')) { e.target.closest('.s-row').remove(); sizeSummary(); } });
   $('#pd-sizes').addEventListener('input', sizeSummary);
-  $('#pd-colors').addEventListener('click', e => { if (e.target.closest('.x')) e.target.closest('.c-row').remove(); });
+  $('#pd-colors').addEventListener('click', e => { if (e.target.closest('.x')) { e.target.closest('.c-row').remove(); renderPhotos(); } });
+  $('#pd-colors').addEventListener('change', renderPhotos);
+  $('#pd-add-color').addEventListener('click', () => setTimeout(renderPhotos));
   $('#pd-file').addEventListener('change', async e => {
-    const f = e.target.files[0]; if (!f) return;
-    try {
-      PHOTO = await shrink(f);
-      $('#pd-photo').innerHTML = `<img src="${URL.createObjectURL(PHOTO)}" alt="">`;
-    } catch { toast('That file couldn’t be read as a photo.'); }
+    const files = [...e.target.files]; e.target.value = '';
+    let bad = 0;
+    for (const f of files) {
+      try { const blob = await shrink(f); PHOTOS.push({ blob, src: URL.createObjectURL(blob), color: null }); }
+      catch { bad++; }
+    }
+    renderPhotos();
+    if (bad) toast(`${bad} file${bad > 1 ? 's' : ''} couldn’t be read as a photo.`);
+  });
+  $('#pd-photos').addEventListener('click', e => {
+    const b = e.target.closest('[data-ph]'); if (!b) return;
+    const i = +b.dataset.i, act = b.dataset.ph;
+    if (act === 'del') PHOTOS.splice(i, 1);
+    if (act === 'cover' && i > 0) PHOTOS.unshift(PHOTOS.splice(i, 1)[0]);
+    if (act === 'left' && i > 0) [PHOTOS[i - 1], PHOTOS[i]] = [PHOTOS[i], PHOTOS[i - 1]];
+    renderPhotos();
+  });
+  $('#pd-photos').addEventListener('change', e => {
+    const s = e.target.closest('select[data-i]'); if (s) PHOTOS[+s.dataset.i].color = s.value || null;
   });
   $('#pd-delete').addEventListener('click', () => { $('#pd-confirm').hidden = false; $('#pd-delete').hidden = true; });
   $('#pd-no').addEventListener('click', () => { $('#pd-confirm').hidden = true; $('#pd-delete').hidden = false; });
   $('#pd-yes').addEventListener('click', async () => {
     try { await api.deleteProduct(EDIT.id); S.products = await api.products(); renderProducts(); closeDrawer(); toast('Product deleted.'); }
-    catch { toast('Couldn’t delete — try again.'); }
+    catch { toast('Couldn’t delete. Try again.'); }
   });
   $('#pd-form').addEventListener('submit', saveProduct);
 }
 function openProduct(id) {
-  EDIT = id ? S.products.find(p => p.id === id) : null; PHOTO = null;
+  EDIT = id ? S.products.find(p => p.id === id) : null;
   const p = EDIT || { name: '', type: '', category: 'wigs', price: '', old_price: '', stock: '', badge: '', lengths: [], colors: ['#1a1008'], color_names: ['Natural Black'], description: '', features: [], visible: true, image_url: '' };
   $('#pd-title').textContent = EDIT ? 'Edit product' : 'Add product';
-  $('#pd-photo').innerHTML = p.image_url ? `<img src="${esc(p.image_url)}" alt="" onerror="this.parentNode.innerHTML='<span>Photo not loading</span>'">` : '<span>No photo</span>';
+  PHOTOS = (Array.isArray(p.images) && p.images.length ? p.images : p.image_url ? [{ url: p.image_url, color: null }] : [])
+    .filter(x => x && x.url).map(x => ({ url: x.url, src: x.url, color: x.color || null }));
+  $('#pd-kind').value = p.hair_kind || ''; $('#pd-model').value = p.model_no || '';
+  $('#pd-density').value = p.density || ''; $('#pd-lace').value = p.lace || '';
   $('#pd-name').value = p.name; $('#pd-type').value = p.type || ''; $('#pd-category').value = p.category || 'wigs';
   $('#pd-badge').value = p.badge || '';
   let sizes = Array.isArray(p.length_options) && p.length_options.length ? p.length_options : null;
@@ -465,6 +534,7 @@ function openProduct(id) {
   $('#pd-sizes').innerHTML = sizes.map(sizeRow).join('');
   sizeSummary();
   $('#pd-colors').innerHTML = (p.colors || []).map((c, i) => colourRow(c, (p.color_names || [])[i] || '')).join('');
+  renderPhotos();
   $('#pd-desc').value = p.description || ''; $('#pd-features').value = (p.features || []).join('\n');
   $('#pd-visible').checked = p.visible !== false;
   $('#pd-delete').hidden = !EDIT; $('#pd-confirm').hidden = true; $('#pd-status').textContent = '';
@@ -500,10 +570,16 @@ async function saveProduct(e) {
     color_names: rows.map(r => r.querySelector('.input').value.trim() || 'Colour'),
     description: $('#pd-desc').value.trim(), features: $('#pd-features').value.split('\n').map(s => s.trim()).filter(Boolean),
     visible: $('#pd-visible').checked,
+    hair_kind: $('#pd-kind').value || null, model_no: $('#pd-model').value.trim() || null,
+    density: $('#pd-density').value.trim() || null, lace: $('#pd-lace').value.trim() || null,
   };
   const btn = $('#pd-save'); btn.disabled = true; btn.textContent = 'Saving…'; st.textContent = '';
   try {
-    if (PHOTO) row.image_url = await api.uploadPhoto(PHOTO);
+    const names = new Set(row.color_names);
+    for (const ph of PHOTOS) if (ph.blob && !ph.url) { btn.textContent = 'Uploading photos…'; ph.url = await api.uploadPhoto(ph.blob); }
+    row.images = PHOTOS.map(ph => ({ url: ph.url, color: ph.color && names.has(ph.color) ? ph.color : null }));
+    row.image_url = row.images[0]?.url || null;
+    btn.textContent = 'Saving…';
     await api.saveProduct(EDIT ? { id: EDIT.id, ...row } : row);
     S.products = await api.products(); renderProducts(); closeDrawer();
     toast(EDIT ? 'Product updated.' : 'Product added to the shop.');
@@ -605,14 +681,14 @@ document.addEventListener('DOMContentLoaded', () => {
   });
   $('#hc-add-basic').addEventListener('click', () => { S.hc.basics.push({ title: '', body: '' }); setDirty(true); renderHairCare(); $$('#hc-basics .hc-item').pop()?.querySelector('input')?.focus(); });
   $('#hc-add-section').addEventListener('click', () => { S.hc.care.push({ name: 'New section', steps: [{ title: '', body: '' }] }); S.hcTab = S.hc.care.length - 1; setDirty(true); renderHairCare(); $('#hc-sec-name')?.select(); });
-  $('#hc-reset').addEventListener('click', () => { loadHairCare(null); setDirty(true); toast('Original text loaded — tap Save changes to publish it.'); });
+  $('#hc-reset').addEventListener('click', () => { loadHairCare(null); setDirty(true); toast('Original text loaded. Tap Save changes to publish it.'); });
   $('#hc-save').addEventListener('click', async () => {
     const clean = l => l.map(x => ({ title: x.title.trim(), body: x.body.trim() })).filter(x => x.title || x.body);
     const value = { basics: clean(S.hc.basics), care: {} };
     S.hc.care.forEach(c => { const name = c.name.trim() || 'Untitled'; value.care[name] = clean(c.steps); });
     const b = $('#hc-save'); b.disabled = true; b.textContent = 'Saving…';
-    try { await api.saveHairCare(value); loadHairCare(value); toast('Saved — the Hair care page is updated.'); }
-    catch (err) { console.error(err); toast('Couldn’t save — check your connection and try again.'); }
+    try { await api.saveHairCare(value); loadHairCare(value); toast('Saved. The Hair care page is updated.'); }
+    catch (err) { console.error(err); toast('Couldn’t save. Check your connection and try again.'); }
     b.disabled = false; b.textContent = 'Save changes';
   });
   window.addEventListener('beforeunload', e => { if (S.hcDirty) { e.preventDefault(); e.returnValue = ''; } });
