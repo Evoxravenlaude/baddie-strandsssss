@@ -36,6 +36,7 @@ export type Order = {
   id: string; user_id: string | null; status: string; total_amount: number; delivery_fee: number | null;
   payment_method: string | null; payment_ref: string | null; delivery_state: string | null;
   delivery_address: Record<string, string> | string | null; created_at: string;
+  receipt_path?: string | null; receipt_at?: string | null;
   order_items: { product_name: string | null; product_id: number | null; length: string | null; color: string | null; quantity: number; unit_price: number }[];
 };
 

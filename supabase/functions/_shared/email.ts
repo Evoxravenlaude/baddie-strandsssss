@@ -87,17 +87,21 @@ const bankBox = (o: Order) => {
   return `<div style="background:#0a0a0a;color:#ffd3e4;border-radius:14px;padding:16px 18px;margin-bottom:6px;font-size:14px;line-height:1.6">
     Please transfer <b style="color:#ff3385">${naira(o.total_amount)}</b><br>
     ${acct ? `${esc(bank)} · <b>${esc(acct)}</b> · ${esc(name)}` : 'We’ll send our bank details on WhatsApp shortly.'}<br>
-    Use <b>${shortId(o.id)}</b> as the reference, then send your receipt on WhatsApp.</div>`;
+    Use <b>${shortId(o.id)}</b> as the reference, then <a style="color:#ff3385" href="${SHOP}/#receipt-${o.id}">upload your receipt</a> or send it on WhatsApp.</div>`;
 };
 
 /** Sends the right emails for an order event. */
-export async function orderEmails(o: Order, event: 'placed' | 'paid' | 'fee' | 'shipped' | 'delivered') {
+export async function orderEmails(o: Order, event: 'placed' | 'receipt' | 'paid' | 'fee' | 'shipped' | 'delivered') {
   const a = address(o), first = (a.name ?? '').split(' ')[0] || 'queen';
   const to = a.email ?? '';
   const adminView = env('ADMIN_URL') ? `<p style="margin:0 0 14px"><a href="${env('ADMIN_URL')}#orders" style="color:#d6006a">Open the dashboard →</a></p>` : '';
   if (event === 'placed') {
     await sendEmail(to, `Your Baddie Strands order ${shortId(o.id)}`, layout(`Thank you, ${first}!`, 'We’ve saved your order. It’s confirmed as soon as your transfer arrives.', o, bankBox(o)));
     await sendEmail(ADMIN_EMAIL, `New order ${shortId(o.id)}: ${naira(o.total_amount)} by bank transfer`, layout('New order (bank transfer)', `${esc(a.name)} placed an order. Check your bank app for ${naira(o.total_amount)}, then mark it paid in the dashboard.`, o, adminView));
+  }
+  if (event === 'receipt') {
+    await sendEmail(to, `We got your receipt for order ${shortId(o.id)}`, layout(`Thanks, ${first}!`, 'Your transfer receipt is with us. We’ll check it against our bank account and email you as soon as your payment is confirmed (usually within 24 hours).', o));
+    await sendEmail(ADMIN_EMAIL, `Receipt uploaded: order ${shortId(o.id)}, ${naira(o.total_amount)}`, layout('Transfer receipt uploaded', `${esc(a.name)} uploaded a receipt for ${naira(o.total_amount)}. Check your Access Bank app, then open the order and mark it paid. You can view the receipt on the order in the dashboard.`, o, adminView));
   }
   if (event === 'paid') {
     await sendEmail(to, `Payment confirmed for order ${shortId(o.id)}`, layout(`It’s yours, ${first}.`, 'Payment confirmed. We’re grooming and boxing your order now and will message you when it’s on its way.', o));
