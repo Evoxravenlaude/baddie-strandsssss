@@ -1,4 +1,4 @@
-// Paystack calls this after every successful charge — a backup in case the
+// Paystack calls this after every successful charge: a backup in case the
 // customer closes the page before the shop confirms. Deploy with --no-verify-jwt.
 // Paystack dashboard → Settings → API Keys & Webhooks → Webhook URL:
 //   https://<project-ref>.supabase.co/functions/v1/paystack-webhook

@@ -97,13 +97,13 @@ export async function orderEmails(o: Order, event: 'placed' | 'paid' | 'fee' | '
   const adminView = env('ADMIN_URL') ? `<p style="margin:0 0 14px"><a href="${env('ADMIN_URL')}#orders" style="color:#d6006a">Open the dashboard →</a></p>` : '';
   if (event === 'placed') {
     await sendEmail(to, `Your Baddie Strands order ${shortId(o.id)}`, layout(`Thank you, ${first}!`, 'We’ve saved your order. It’s confirmed as soon as your transfer arrives.', o, bankBox(o)));
-    await sendEmail(ADMIN_EMAIL, `New order ${shortId(o.id)} — ${naira(o.total_amount)} by bank transfer`, layout('New order (bank transfer)', `${esc(a.name)} placed an order. Check your bank app for ${naira(o.total_amount)}, then mark it paid in the dashboard.`, o, adminView));
+    await sendEmail(ADMIN_EMAIL, `New order ${shortId(o.id)}: ${naira(o.total_amount)} by bank transfer`, layout('New order (bank transfer)', `${esc(a.name)} placed an order. Check your bank app for ${naira(o.total_amount)}, then mark it paid in the dashboard.`, o, adminView));
   }
   if (event === 'paid') {
-    await sendEmail(to, `Payment confirmed — order ${shortId(o.id)}`, layout(`It’s yours, ${first}.`, 'Payment confirmed. We’re grooming and boxing your order now and will message you when it’s on its way.', o));
-    await sendEmail(ADMIN_EMAIL, `Paid order ${shortId(o.id)} — ${naira(o.total_amount)}`, layout('Paid order to send', `${esc(a.name)}’s payment is confirmed. Time to pack it.`, o, adminView));
+    await sendEmail(to, `Payment confirmed for order ${shortId(o.id)}`, layout(`It’s yours, ${first}.`, 'Payment confirmed. We’re grooming and boxing your order now and will message you when it’s on its way.', o));
+    await sendEmail(ADMIN_EMAIL, `Paid order ${shortId(o.id)}: ${naira(o.total_amount)}`, layout('Paid order to send', `${esc(a.name)}’s payment is confirmed. Time to pack it.`, o, adminView));
   }
   if (event === 'fee') await sendEmail(to, `Delivery fee for order ${shortId(o.id)}`, layout('Your delivery fee', `Hi ${esc(first)}, delivery to your address is <b>${naira(o.delivery_fee ?? 0)}</b>. You pay this to the rider when your order arrives. Nothing else to pay online.`, o));
-  if (event === 'shipped') await sendEmail(to, `Your order is on its way — ${shortId(o.id)}`, layout('On its way', `Good news, ${esc(first)} — your order is with the rider. We’ll keep you posted on WhatsApp.`, o));
-  if (event === 'delivered') await sendEmail(to, `Delivered — ${shortId(o.id)}`, layout('Delivered', `Your order has arrived. Enjoy it, ${esc(first)} — and tag us when you slay.`, o));
+  if (event === 'shipped') await sendEmail(to, `Your order is on its way: ${shortId(o.id)}`, layout('On its way', `Good news, ${esc(first)}: your order is with the rider. We’ll keep you posted on WhatsApp.`, o));
+  if (event === 'delivered') await sendEmail(to, `Delivered: ${shortId(o.id)}`, layout('Delivered', `Your order has arrived. Enjoy it, ${esc(first)}, and tag us when you slay.`, o));
 }
