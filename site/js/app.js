@@ -19,6 +19,46 @@ const store = {
   get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} },
 };
+/* ═════════ VISITOR STATS (anonymous) ═════════
+   A random id per browser and per visit. No names, emails, IPs or cookies.
+   Bots, test browsers and devices opted out with ?notrack=1 aren't counted. */
+const track = (() => {
+  const rid = () => (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()) + Date.now()).replace(/[^a-z0-9]/gi, '').toLowerCase().slice(0, 24);
+  const q = new URLSearchParams(location.search);
+  if (q.get('notrack') === '1') { try { localStorage.setItem('bs_notrack', '1'); } catch {} }
+  if (q.get('notrack') === '0') { try { localStorage.removeItem('bs_notrack'); } catch {} }
+  let off;
+  try { off = !LIVE || navigator.webdriver || /bot|crawl|spider|slurp|preview|lighthouse|headless/i.test(navigator.userAgent) || localStorage.getItem('bs_notrack') === '1'; } catch { off = true; }
+  let visitor, session, source;
+  if (!off) {
+    try {
+      visitor = localStorage.getItem('bs_vid') || rid(); localStorage.setItem('bs_vid', visitor);
+      const s = JSON.parse(sessionStorage.getItem('bs_sess') || 'null');
+      const fresh = !s || Date.now() - s.t > 30 * 60e3;
+      let ref = '';
+      try { const h = new URL(document.referrer).hostname.replace(/^www\./, ''); if (h && h !== location.hostname.replace(/^www\./, '')) ref = h; } catch {}
+      ref = (q.get('utm_source') || ref || '').toLowerCase();
+      session = fresh ? rid() : s.id; source = fresh ? ref : (s.src || ref);
+      sessionStorage.setItem('bs_sess', JSON.stringify({ id: session, t: Date.now(), src: source }));
+    } catch { off = true; }
+  }
+  const w = Math.min(screen.width || innerWidth, innerWidth);
+  const device = w < 700 ? 'mobile' : w < 1100 ? 'tablet' : 'desktop';
+  const page = () => (location.pathname.replace(/\/$/, '/index.html') || '/index.html').replace(/^.*\//, '/');
+  return (event, d = {}) => {
+    if (off) return;
+    try {
+      const s = JSON.parse(sessionStorage.getItem('bs_sess') || '{}'); s.t = Date.now(); sessionStorage.setItem('bs_sess', JSON.stringify(s));
+      fetch(`${CFG.supabaseUrl}/rest/v1/rpc/track`, {
+        method: 'POST', keepalive: true,
+        headers: { apikey: CFG.supabaseAnonKey, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ p_visitor: visitor, p_session: session, p_event: event, p_page: page(),
+          p_product: Number(d.product) || null, p_label: d.label ?? null, p_value: d.value ?? null,
+          p_source: event === 'page_view' ? (source || null) : null, p_device: device }),
+      }).catch(() => {});
+    } catch {}
+  };
+})();
 const validEmail = e => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
 const onFrame = fn => { let q = false; return () => { if (q) return; q = true; requestAnimationFrame(() => { q = false; fn(); }); }; };
 function openLink(url) { const a = document.createElement('a'); a.href = url; a.target = '_blank'; a.rel = 'noopener'; document.body.appendChild(a); a.click(); a.remove(); }
@@ -168,6 +208,12 @@ document.addEventListener('DOMContentLoaded', () => {
   if (STATE.cart.length) loadProducts().then(syncCart);
   initReveal();
   if (!LIVE) showDemoBar();
+  track('page_view');
+  const nt = new URLSearchParams(location.search).get('notrack');
+  if (nt) { history.replaceState(null, '', location.pathname + location.hash);
+    toast(nt === '1' ? 'Not counted' : 'Counted again', nt === '1' ? 'Visits from this browser won’t show in your shop stats.' : 'Visits from this browser count in your shop stats again.'); }
+  // WhatsApp taps anywhere on the site
+  document.addEventListener('click', e => { if (e.target.closest('a[href*="wa.me"], [data-wa]')) track('whatsapp_click'); }, true);
   const page = { index: pageHome, shop: pageShop, care: pageCare, delivery: pageDelivery, contact: pageContact }[document.body.dataset.page];
   page && page();
   $$('img').forEach(im => { if (im.complete && im.getAttribute('src') && !im.naturalWidth) fallbackFor(im); });
@@ -463,6 +509,7 @@ async function pageShop() {
     }
     $$('.chip[data-f]', chips).forEach(c => { c.classList.toggle('active', c === b); c.setAttribute('aria-pressed', c === b); });
     section = b.dataset.f; shown = CARD_PAGE; render();
+    if (section !== 'all') track('filter', { label: `section: ${section}` });
     history.replaceState(null, '', section === 'all' ? location.pathname : '#' + section);
   });
   panel.addEventListener('click', e => {
@@ -470,6 +517,7 @@ async function pageShop() {
     const b = e.target.closest('[data-v]'); if (!b) return;
     const g = b.closest('[data-g]').dataset.g, v = b.dataset.v, on = F[g] !== v;
     F[g] = on ? v : '';
+    if (on) track('filter', { label: `${g}: ${v}` });
     $$('[data-v]', b.parentNode).forEach(c => { const a = on && c === b; c.classList.toggle('active', a); c.setAttribute('aria-pressed', a); });
     shown = CARD_PAGE; render();
   });
@@ -641,6 +689,7 @@ function pageContact() {
     }
     e.target.reset();
     toast('You’re in', 'New drops will reach you first.');
+    track('newsletter_signup');
   });
 }
 
@@ -650,6 +699,7 @@ async function openProduct(id) {
   const p = byId(id); if (!p) return;
   const first = p.options.find(o => roomFor(p, o.length) > 0) || p.options[0];
   Object.assign(PM, { p, qty: 1, length: first.length, color: 0 });
+  track('product_view', { product: p.id });
   $('#pm-type').textContent = p.type;
   $('#pm-name').textContent = p.name;
   $('#pm-specs').textContent = [p.hairKind && KINDS[p.hairKind], p.density && `${p.density} density`, p.lace, showNo() && p.modelNo && `No. ${p.modelNo}`].filter(Boolean).join(' · ');
@@ -696,6 +746,7 @@ function addToCart(p, qty, length, color) {
   const room = roomFor(p, length);
   if (room <= 0) { toast('That’s all we have', `${p.name} · ${length} is already in your cart.`); return; }
   qty = Math.min(qty, room);
+  track('add_to_cart', { product: p.id, label: length, value: optionFor(p, length).price * qty });
   const price = optionFor(p, length).price;
   const key = `${p.id}-${length}-${color}`;
   const ex = STATE.cart.find(i => i.key === key);
@@ -821,8 +872,11 @@ function initOverlays() {
   $('#pm-add').addEventListener('click', () => { addToCart(PM.p, PM.qty, PM.length, PM.color); closeLayer(true); });
 
   const input = $('#search-input'), out = $('#search-results');
+  let searchTimer;
   input.addEventListener('input', () => {
     const q = input.value.trim().toLowerCase();
+    clearTimeout(searchTimer);
+    if (q.length >= 3) searchTimer = setTimeout(() => track('search', { label: q }), 1500);
     if (!q) { out.innerHTML = ''; return; }
     const hits = PRODUCTS.filter(p => [p.name, p.type, p.category, p.description, ...(p.features || []), ...p.colorNames, p.density, p.lace, p.hairKind && KINDS[p.hairKind], showNo() ? p.modelNo : ''].join(' ').toLowerCase().includes(q)).slice(0, 8);
     out.innerHTML = hits.length
@@ -917,6 +971,7 @@ async function authFinish() {
 }
 function authDone() {
   renderAccount(); closeLayer(true);
+  track('sign_in');
   toast('Welcome', `Signed in as ${AUTH.user.email}`);
   if (window._bsPendingCheckout) { window._bsPendingCheckout = false; openCheckout(); }
   if (window._bsPendingReceipt) { const id = window._bsPendingReceipt; window._bsPendingReceipt = null; openReceipt(id); }
@@ -975,6 +1030,7 @@ function initReceipt() {
       c.functions.invoke('order-notify', { body: { order_id: RC.id, event: 'receipt' } }).catch(() => {});
       closeLayer(true);
       toast('Receipt sent', 'Thank you! We’ll confirm your order by email once we’ve checked it.');
+      track('receipt_upload');
       $$(`[data-receipt="${RC.id}"]`).forEach(x => { x.disabled = true; x.textContent = 'Receipt sent ✓'; });
     } catch (err) {
       console.error('[BS] receipt', err);
@@ -1044,6 +1100,7 @@ function showBankBox() {
 }
 function openCheckout() {
   CO.step = 1; CO.delivery = {}; CO.pay = 'card'; CO.order = null;
+  track('checkout_start', { value: subtotal() });
   $$('.pay-opt').forEach(x => x.classList.toggle('selected', x.dataset.pay === 'card'));
   $('#bank-box').hidden = true; $('#bank-done').hidden = true;
   coStep(1);
@@ -1103,6 +1160,7 @@ async function placeOrder(kind) {
     p_ref: kind === 'card' ? null : `BS-TRF-${Date.now()}`,
   });
   if (error) { const e = new Error(error.message); e.stock = /left of|sold out|no longer available/i.test(error.message); throw e; }
+  track('order_placed', { label: kind === 'card' ? 'card' : 'transfer', value: Number(data.total ?? total()) });
   return { id: data.id, short: String(data.id).split('-')[0].toUpperCase(), total: Number(data.total ?? total()) };
 }
 function busy(label) { const n = $('#co-next'); n.disabled = true; n.textContent = label; }
